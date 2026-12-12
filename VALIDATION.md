@@ -1,129 +1,285 @@
-# Rive Atlas 实机记录
+# Device validation record
 
-## 共用 Vulkan 提交锁与 ABI 选项修订 fd64bbaa
+This file records what was run on real devices, what passed, and what was never tested. See the [integration guide](GUIDE.md) for build instructions and [PERFORMANCE.md](PERFORMANCE.md) for frame rates and load times.
 
-本机证据目录为 `build/locked/`。下文 693956e7、452f8058 及更早记录使用旧模板或旧编译参数，不能用当前脚本直接校验旧日志。
+Every result comes from the standalone sample `dev.riveatlas.sample` on two phones. No Godot editor was installed on a device, no production app was touched, and nothing was published.
+
+| Device | OS | GPU and API | ID used in commands |
+|---|---|---|---|
+| OPPO PGAM10 | Android 14 | Adreno 644, Vulkan 1.1.128 | serial `$ANDROID_SERIAL` |
+| iPhone 16 | iOS 27.2.1 | Metal | UDID `$IOS_UDID` |
+
+## How to read this record
+
+A revision is named by the first eight hex digits of the SHA-256 of `src/atlas.cpp`. The checked-in code is revision **fd64bbaa**, and only that section describes the current code. The sections after it are history. They used an older template or older compiler flags, and the current scripts cannot verify those old logs directly.
+
+Each run is identified by its process ID and by an evidence directory under the local `build/` tree. That tree is ignored by Git, so the raw logs, screenshots, and signed packages exist only on the machine that produced them.
+
+| Revision | Android (OPPO) | iOS (iPhone 16) |
+|---|---|---|
+| **fd64bbaa**, current | 50 rounds pass on the patched template with Vulkan validation layers and concurrent uploads. The rating sample returns the tapped ratings. No 50-round run of the final package without the layers. | 50 rounds pass with and without Metal API Validation. The validation run used the previous `stage.gd`. The new rating package was not touch-tested. |
+| 693956e7 | 50 rounds pass with and without validation layers. Gesture cancellation verified. Rating taps verified. | 50 rounds pass in three launches. Rating verified with synthetic touches only. |
+| 452f8058 | Interactive API probes and 50 rounds pass with and without validation layers. Rating verified with `adb` taps. | Built and signature-checked only. The phone was locked. |
+| 5bb45bc8 | Boolean-only version on the official template. 50 rounds pass in four launches. | 50 rounds pass in three launches. |
+
+## What the acceptance sample checks
+
+The default sample, [example/stage.gd](example/stage.gd), is the acceptance test. This is what the current script does. The history sections note which parts existed at the time.
+
+**Report header.** The first line of `atlas.txt` records the OS, the engine version string, the rendering driver, the SHA-256 of the C++ source compiled into the plugin, the SHA-256 of the packaged `stage.gd`, and the process ID.
+
+**Interactive API checks**, once per launch:
+
+- `click_event.riv`, two instances opened by artboard and state machine name. A press, a cancel, and a late release produce no event. Through the control, a press is then interrupted five ways: hiding the control, removing it from the tree, an application focus-out notification, the system cancel flag, and `control.reset_actor()`. Each time the late release is rejected, and a normal tap afterwards fires exactly once on the second instance.
+- `rating.riv`, two 256-pixel instances opened by name. Opening a missing artboard and a tile size of 63 are rejected. One instance has its `rating` input set to 2; the other has its fourth star pressed and released. The events received must be exactly `[0, Star, 2]` and `[1, Star, 4]`.
+- `light_switch.riv`, two instances. Both switches are turned off, only the second is reset, and the inputs read off and on.
+- `drag_event.riv`, two instances. Writing the view model property `isClicked` on the first leaves the second unchanged, and a missing path is rejected. The second instance then receives a press, two moves, and a cancel.
+
+**50 create and destroy rounds** in one Godot process. Each round:
+
+1. A probe object rejects a count of 0, a count of 17, and four bytes of garbage. It then opens one actor, rejects a second `open`, submits one frame, and drops its last reference. The RD texture must become invalid and the live counts must return to zero.
+2. A `School` subtree opens three independent instances in a 1032×1032 atlas. Out-of-range and missing inputs must return `false`.
+3. On Android only, a worker thread creates 32 storage buffers of 256 KiB each with initial data while the render thread advances the atlas. The main thread waits for the worker, reads back the first bytes of each buffer, checks the sequence number, and frees it.
+4. The atlas advances 96 frames at 1/60 second. Frame 20 turns the left jellyfish on, frame 44 switches to the right one, and frame 68 turns everything off. At frames 15, 39, 63, and 91 the script reads the playing animation names, scores `BodyisOn` as 1 and `BodyisOff` as 0, requires exactly one of the two per actor, and expects `000`, `100`, `001`, `000`.
+5. The subtree is removed and closed twice. The texture size must drop to zero, the old RID must be gone from the rendering device, a further `advance` must be refused, and the session and context counts must go from 1/1 back to 0/0. Godot 4.8's `Texture2DRD` still returns the old RID number after it is detached, so ownership is judged with `RenderingDevice.texture_is_valid`.
+
+**Sampling in rounds 5 and 50.** Both rounds take the same five viewport screenshots (frames 0, 15, 39, 63, 91) and one readback of the raw atlas. The readback happens only after the last draw, because it can change the image layout, and the atlas is closed right after. Once the session is closed, the script leaves a window for a memory snapshot. The two snapshots from the same process are compared against a preset growth budget: 16 MiB each for Android Native Heap and Graphics, 32 MiB for iOS `phys_footprint`.
+
+**After round 50** a 51st subtree stays on screen. Tapping the left, middle, or right of the screen toggles that jellyfish.
+
+Limits of this test:
+
+- The live counts track only objects the bridge holds directly.
+- A difference between two points is not a peak, a long-term trend, or proof of zero leaks.
+- The script never releases an object on a background thread on purpose. That error branch leaks by design.
+- Loss of focus and system cancel are synthetic events. A real OS interruption was not tested.
+
+### What the offline checks add
+
+`scripts/check.sh` pulls the report and images from the sample's container and runs two scripts.
+
+`scripts/report.py` compares the header with the SHA-256 of the local `src/atlas.cpp` and `example/stage.gd` and with the PID of the running process, replays the expected record sequence for all 50 rounds, and applies the growth budget. On Android it expects the engine version string of a custom build, so a package built on the official template fails the check.
+
+`scripts/pixels.py` checks the raw atlas: all three tiles are non-empty, and the 2-pixel margins and the unused fourth tile are fully transparent. In each screenshot it crops a 260×278 region around each sprite, starting at (−130, −153) from the sprite center, and requires all three sprites to be visible. It then compares the left and right sprites with the middle one, using the sum of absolute RGB differences per pixel, averaged over the region. Frame 15 must show three matching poses, frame 39 only the left sprite changed, and frame 63 the right sprite changed. Returning to off does not rewind the animation, so frame 91 is not required to show three identical sprites.
+
+Negative tests confirmed that the checks reject a wrong PID, an empty atlas, non-transparent margins, swapped left and right sprites, and frame 15 passed off as frame 39.
+
+## fd64bbaa: shared Vulkan submit lock and ABI build flags (current)
+
+Local evidence is in `build/locked/`.
 
 ```text
 fd64bbaaa5be78aeef35785bf91c60382ffd74494aa135139a77333fdc6d31ff  src/atlas.cpp
 06cc2ef54d9d3496d65824c0bed3bc67c84a56760b8dbee63ef5369260360be2  example/stage.gd
 3dcf90e114c88c0489bd64757c8495373028babdd0b17746b2ba759c25440ecd  android/godot-4.8.patch
-d76a8c16173b25c9dfee4798ff4fe100bb49b70817a21947994126f3f430a70f  APK 内定制 libgodot_android.so
-da431ed854d6d61ca821ea5c4a44a5f3e813949d6255e02069b82dd018cec6a1  APK 内验收版 libriveatlas.so
-ae43a2d28fc622f32327465e94968baf53594c64299d5709d7bc997d0a6f58ce  APK 内评分版 libriveatlas.so
+d76a8c16173b25c9dfee4798ff4fe100bb49b70817a21947994126f3f430a70f  patched libgodot_android.so in the APK
+da431ed854d6d61ca821ea5c4a44a5f3e813949d6255e02069b82dd018cec6a1  acceptance libriveatlas.so in the APK
+ae43a2d28fc622f32327465e94968baf53594c64299d5709d7bc997d0a6f58ce  rating libriveatlas.so in the APK
 ```
 
-`bash scripts/engine.sh` 后沿用下方验证层配置及 `scripts/record_android.py`。Android 每轮在后台线程创建 32 个带初值的 256 KiB 存储缓冲区，同时在渲染线程推进图集。主线程等待上传任务返回，逐个回读首字节、核对序号并释放。50 轮共 1,600 次上传，合计 400 MiB。调度不能保证两次提交恰好重叠；同步依据是引擎真实队列共用 `submit_mutex`。NDK `llvm-nm -D` 确认插件导入 `rive_godot_vk_submit_v1`，没有直接导入 `vkQueueSubmit` 或 `vkQueueWaitIdle`。将最终补丁重新应用到原始六个文件，与构建用源码逐字节一致。
+### Android: concurrent uploads pass under the validation layers
 
-首次定制模板 PID 5634（`vvl`）50 轮通过，仍报 `VK_KHR_spirv_1_4` 依赖问题。随后在模板同时请求 `VK_KHR_shader_float_controls`。本机不启用 Swappy，不能将旧模板呈现信号量问题的消失归因于共用锁。
+After `bash scripts/engine.sh`, the runs used the validation-layer setup from [Reproduce](#reproduce) and `scripts/record_android.py`. This revision added the concurrent upload step. Over 50 rounds it makes 1,600 uploads, 400 MiB in total.
 
-最终模板 OPPO PID 7683（`verified`，`notices.apk`）50 轮通过，Native Heap 214944 → 213712 KiB，Graphics 15312 → 15312 KiB。确认加载 Khronos 验证层、Core Checks、Thread Safety，未见 Vulkan 验证错误。与首次模板六张 PNG 逐字节相同。启动时仍有找不到 `project.binary` 的提示，宿主随后读取文本 `project.godot`。已删除样例私有 `vk_layer_settings.txt`。未用最终普通包单独跑 50 轮；无验证层性能见 PERFORMANCE.md。
+Scheduling cannot guarantee that two submissions overlap exactly. The synchronization claim rests on the code path: the engine's real queue is guarded by one `submit_mutex`. The NDK's `llvm-nm -D` confirms that the plugin imports `rive_godot_vk_submit_v1` and imports neither `vkQueueSubmit` nor `vkQueueWaitIdle`. Reapplying the final patch to the six original files gives source that is byte-identical to what was built.
 
-iPhone Metal API Validation PID 22193（`ios`）中途锁屏，解锁后原进程完成 50 轮，footprint 393810 → 397474 KiB。没有 Metal 校验错误。此包早于 Android 上传用例，使用 `4fb267f0` 版 `stage.gd`，已按原脚本快照校验，后五张图与 693956e7 验证层结果相同。控制台末尾 signal 9 对应换装评分样例。
+**First patched template**, PID 5634, evidence `vvl/`. 50 rounds pass. The `VK_KHR_spirv_1_4` dependency error was still reported, so the template was then changed to also request `VK_KHR_shader_float_controls`. The build does not enable Swappy, so the disappearance of the old template's presentation semaphore error cannot be credited to the shared lock.
 
-iPhone 最终普通包 PID 22238（`ordinary`）50 轮通过，footprint 410082 → 406978 KiB，六张图与 693956e7 普通版相同。PASS 后日志另有 `tap 2 true`，没有记录输入来源。换回无诊断评分样例 PID 22249，未对新版 iOS 评分包重做手指点击验证。
+**Final template**, PID 7683, evidence `verified/`, package `notices.apk`. 50 rounds pass.
 
-OPPO 无诊断评分包 PID 10136（`stars`），2400×1080 横屏，`adb -s $ANDROID_SERIAL shell input tap X 530`。空白和按整屏居中估算的左边缘坐标 898、1502、1049、1351 均未触发。按实际截图中的星心 952、1556、1103、1405 点击，分别收到一次 Star 1、5、2、4；初始、空白和四次评分截图与 `build/cancel/official` 完全相同。iOS App 与 Android APK 内 `THIRD_PARTY_NOTICES.txt` 逐字节一致，摘要 `194581ba…`。
+| Metric | Round 5 | Round 50 |
+|---|---:|---:|
+| Native Heap (KiB) | 214944 | 213712 |
+| Graphics (KiB) | 15312 | 15312 |
 
-## 复审后修订版 693956e7
+The log confirms that the Khronos validation layer, Core Checks, and Thread Safety were loaded, and it shows no Vulkan validation error. The six PNG files are byte-identical to those from the first template. Startup still prints that `project.binary` was not found; the host then reads the text `project.godot`. The sample's private `vk_layer_settings.txt` was deleted afterwards.
+
+The final package was not run for 50 rounds without the validation layers. Performance without the layers is in [PERFORMANCE.md](PERFORMANCE.md).
+
+### Android: the rating sample returns each tapped rating once
+
+The rating package without diagnostics, PID 10136, evidence `stars/`, on a 2400×1080 landscape screen, driven with `adb -s $ANDROID_SERIAL shell input tap X 530`.
+
+Taps on a blank area and at the left-edge coordinates estimated by centering on the full screen (898, 1502, 1049, 1351) triggered nothing. Taps on the star centers measured from a real screenshot (952, 1556, 1103, 1405) each returned exactly one `Star` event, with ratings 1, 5, 2, and 4. The initial, blank, and four rated screenshots are identical to those in `build/cancel/official`.
+
+### iOS: 50 rounds pass with and without Metal API Validation
+
+**Metal API Validation**, PID 22193, evidence `ios/`. The phone locked partway through. After it was unlocked, the same process finished all 50 rounds. Footprint went from 393810 to 397474 KiB, with no Metal validation error. This package predates the Android upload step and contains the `4fb267f0` version of `stage.gd`; it was checked against a snapshot of that script. Its last five images match the 693956e7 validation-layer result. The signal 9 at the end of the console log is the rating sample being installed over it.
+
+**Final ordinary package**, PID 22238, evidence `ordinary/`. 50 rounds pass. Footprint went from 410082 to 406978 KiB, and the six images match the ordinary 693956e7 run. After `PASS` the log also contains `tap 2 true`; the source of that input was not recorded.
+
+The phone was then switched back to the rating sample without diagnostics, PID 22249. Finger taps were not verified on this new iOS rating package.
+
+### Notices
+
+`THIRD_PARTY_NOTICES.txt` is byte-identical in the iOS app and the Android APK, with digest `194581ba…`.
+
+## 693956e7: fixes after review
 
 ```text
 693956e72f5e1300af82b5b9712f1621f19f297aedb4e7597bf4b8c2da2f3a58  src/atlas.cpp
 4fb267f0c906442a4f88022e126b96c4d7a0cd5021c37b87169acb5fe0f79ad0  example/stage.gd
 8493fe344d94e6614160070a4926864feeac6ac00d20d05e950b285cc7db1057  example/addons/rive/rive_control.gd
-a9af1c7860fff2832ab3dc2c0c7b7898a6082e80774990bde3d07df54b3a47f8  APK 内验收版 libriveatlas.so
-b3a5addf1b2eec6ac6b8e7d08b907099eafad8de216e0c1085370ca06f081b9a  APK 内评分版 libriveatlas.so
+a9af1c7860fff2832ab3dc2c0c7b7898a6082e80774990bde3d07df54b3a47f8  acceptance libriveatlas.so in the APK
+b3a5addf1b2eec6ac6b8e7d08b907099eafad8de216e0c1085370ca06f081b9a  rating libriveatlas.so in the APK
 ```
 
-OPPO 普通 PID 31516、Vulkan 验证层 PID 548 各 50 轮通过。第 5 → 50 轮 Native Heap 分别 −3428、−1492 KiB，Graphics 均 +4 KiB。两组六张 PNG 完全一致，验证层仅有旧版空宿主复现的扩展依赖和呈现信号量两条错误。报告、截图、`check.log` 在 `build/cancel/{regular,vvl}`。已移除验证配置并装回无诊断评分包，PID 1585，`build/cancel/official` 下六张截图与复审基线一致，触摸恰好回传 1、5、2、4。旧版 `build/input/{ui,vvl}/check.log` 由对应源码快照离线复算。
+### Android: 50 rounds pass with and without validation layers
 
-`rating.riv` 在按下时已把 rating 写成 4，随即取消也会收到 Star（OPPO PID 31197，`build/cancel/no_up`）。取消不会撤销已经执行的动作。需要允许用户滑走取消的按钮，请在 Rive 内使用 click 监听器。
+The ordinary run, PID 31516, and the Vulkan validation run, PID 548, each pass 50 rounds. Reports, screenshots, and `check.log` are in `build/cancel/{regular,vvl}`.
 
-默认样例改用 Runtime 的 `click_event.riv` 验证取消。按下、取消、迟到的松开不产生事件；同坐标省略取消会收到一次点击。实机在 Godot 内注入触摸，依次覆盖隐藏、移出场景树、失焦通知、系统取消标志和 `control.reset_actor()`。每次都拒绝迟到的松开，随后的正常点击只触发第二个实例一次。失焦和系统取消是合成事件，未测真实 OS 中断。
+| Run | Native Heap, round 5 to 50 (KiB) | Graphics, round 5 to 50 (KiB) |
+|---|---:|---:|
+| Ordinary | −3428 | +4 |
+| Validation layers | −1492 | +4 |
 
-另用同版库在第一条评分回调中清空宿主的最后一个引用，两条事件均送达，下一帧计数为零。省略取消和释放探针见 PID 32462，`build/cancel/probe-console.log`。此探针、旧版 `build/inputs-extra` 和性能实验只有本机文件，未纳入 Git；默认取消回归和评分样例可按 README 从源码重建。
+The six PNG files are identical across the two runs. The validation layers reported only two errors, the extension dependency and the presentation semaphore, both of which an empty host on the old template also reproduces (see [the 5bb45bc8 control run](#android-graphics-growth-fell-from-4168-to-4-kib-with-symmetric-sampling)).
 
-iPhone 16 默认包 `build/Atlas.app` 三次启动各 50 轮通过。Metal API Validation PID 22109、普通 PID 22111 和 22112 的 footprint 分别为 419634 → 397250、386898 → 408178、389090 → 389954 KiB，均未超过 32 MiB 增长上限。两次普通运行六张图逐字节相同。验证层首张图约 4.51% 像素有差异，最大通道差 2/255，其余五张相同。验证层日志未见 Metal API 错误。本机 `bash build/cancel/run-ios.sh` 从已启动的验证层进程开始，逐次执行 `bash scripts/check.sh ios $IOS_UDID build/cancel/iosN`（N 为 1、2、3）。对应目录保留报告、控制台、PNG 和校验日志。
+The validation settings were then removed and the rating package without diagnostics was reinstalled, PID 1585. Its six screenshots under `build/cancel/official` match the review baseline, and touches returned exactly 1, 5, 2, 4. The older `build/input/{ui,vvl}/check.log` files were recomputed offline from the matching source snapshot.
 
-压力测试后运行本机 `bash build/cancel/verify-ios.sh stars`，PID 22124。测试脚本继承 `rating.gd`，通过 `Viewport.push_input` 发送合成触摸。点空白无事件，依次点 1、5、2、4，每次恰好回传一个对应数值的 Star，Godot 文字同步。见 `build/cancel/stars/results`。未验证 iOS 手指到系统输入的链路。最后 `bash build/cancel/verify-ios.sh official` 安装并启动无诊断评分包 `build/cancel/official/Atlas.app`，PID 22127。
+### Cancel does not undo an action Rive already took
 
-iOS 静态链接可能合并同名内联定义，C++17 仅解决已知字符串默认值问题。事件自定义属性只验证了数字，未验证字符串、布尔和颜色的读取；枚举绑定也未验证。这些路径依赖头文件与库的布局匹配。
+`rating.riv` writes `rating = 4` on pointer down. Cancelling right away still delivers a `Star` event (OPPO PID 31197, `build/cancel/no_up`). A cancel cannot take back an action that has already run. If a button must let the user slide away to cancel, use a click listener inside the Rive file.
 
-## 复审基线 452f8058：Android 已跑通，iOS 仅构建和验签
+The default sample therefore switched to the Runtime's `click_event.riv` to test cancellation, with the checks described under [What the acceptance sample checks](#what-the-acceptance-sample-checks). For comparison, leaving out the cancel at the same coordinates produces one click. On the device the touches were injected inside Godot.
 
-本轮标识如下。编译参数会影响行为，不能仅凭 C++ 源码摘要判定二进制相同。
+A separate probe with the same library cleared the host's last reference inside the first rating callback. Both events were still delivered and the counts were zero on the next frame. The omitted-cancel and release probes are in PID 32462, `build/cancel/probe-console.log`. That probe, the older `build/inputs-extra`, and the performance experiments exist only as local files and are not in Git. The [integration guide](GUIDE.md) explains how to rebuild the default cancel regression and the rating sample from source.
+
+### iOS: three launches pass, and the two ordinary runs produce identical images
+
+The default package `build/Atlas.app` passed 50 rounds in each of three launches on the iPhone 16. No footprint exceeded the 32 MiB growth budget.
+
+| Launch | PID | Footprint, round 5 to 50 (KiB) |
+|---|---:|---|
+| Metal API Validation | 22109 | 419634 → 397250 |
+| Ordinary | 22111 | 386898 → 408178 |
+| Ordinary | 22112 | 389090 → 389954 |
+
+The six images from the two ordinary runs are byte-identical. In the validation run, about 4.51% of the pixels in the first image differ, by at most 2/255 per channel; the other five images are the same. The validation log shows no Metal API error.
+
+The local script `bash build/cancel/run-ios.sh` starts from the already launched validation process and runs `bash scripts/check.sh ios $IOS_UDID build/cancel/iosN` for N = 1, 2, 3. Each directory keeps the report, console log, PNG files, and check log.
+
+### iOS: the rating sample was verified with synthetic touches only
+
+After the stress test, the local script `bash build/cancel/verify-ios.sh stars` ran as PID 22124. Its test script extends `rating.gd` and sends synthetic touches through `Viewport.push_input`. A tap on a blank area produces no event. Taps on stars 1, 5, 2, and 4 each return exactly one `Star` with the matching value, and the Godot label follows. Results are in `build/cancel/stars/results`.
+
+The path from a finger through the iOS input system was not verified. Finally `bash build/cancel/verify-ios.sh official` installed and launched the rating package without diagnostics, `build/cancel/official/Atlas.app`, PID 22127.
+
+### Open ABI risks at this revision
+
+The iOS static link can merge inline definitions that share a name. Building as C++17 fixes only the known case of string default values. Among event custom properties, only numbers were verified; reading strings, booleans, and colors was not, and neither were enum bindings. These paths depend on the headers and the library agreeing on layout.
+
+## 452f8058: review baseline, Android passing, iOS built and signature-checked only
+
+Compiler flags affect behavior, so a matching C++ source digest alone does not show that two binaries are the same.
 
 ```text
 452f80584e434b14c7e0389d285d2e1e794547a8d61328898f96f02b1c112aa9  src/atlas.cpp
 56230e2d50dc6471c4ee808c1c6e587f0eaa81a46430fdecf6ff918a42bc8485  example/stage.gd
 4a748f9ebcb60b8804796eb6a723f443478598efe66365ac7914a0b0d90d203c  example/addons/rive/rive_control.gd
-377fd233ac667fef97105f820f1134afb08a66569e66653e33e0129a20023023  APK 内验收版 libriveatlas.so
-daeb0519ae99bdf61895e511da5642ac2269e3a055749ad297a6ca3165aed2b3  APK 内评分版 libriveatlas.so（无诊断接口）
+377fd233ac667fef97105f820f1134afb08a66569e66653e33e0129a20023023  acceptance libriveatlas.so in the APK
+daeb0519ae99bdf61895e511da5642ac2269e3a055749ad297a6ca3165aed2b3  rating libriveatlas.so in the APK (no diagnostics)
 ```
 
-OPPO 最初在按名查找不存在的画板时崩溃，见 `build/input/final1/crash.log`。Unity 库在 `File::artboard` 内初始化 `ComponentBase::name()::defaultValue`，写入地址对应插件导出的只读同名弱符号。Android 加入链接导出表后，同样的名字查询不再崩溃。构建强制检查只导出 `rive_atlas_init`。iOS 静态合并也曾出现 `__TEXT,__const` 默认值和独立初始化 guard，改用 C++17 后 `nm -m ... | c++filt` 显示二者都在 `__DATA,__data`。这项检查没有证明全部 ABI 一致。
+### A symbol clash crashed name lookups until the plugin stopped exporting Rive symbols
 
-OPPO PID 25555，`build/input/ui/`。默认场景在进出测试前先跑三个官方文件：`rating.riv` 按名称打开同图集两个 256 像素实例，一个写入 2，另一个按下并松开第四颗星，收到且仅收到 `[0, Star, 2]`、`[1, Star, 4]`；`light_switch.riv` 两个开关置关，仅重置第二个，读取关、开；`drag_event.riv` 写入第一个实例的 `isClicked`，第二个仍为 false，拒绝缺失路径。第 2 个实例接收按下、两次移动和取消，未断言拖动位移。接着 50 轮全部通过，Native Heap 149732 → 144460 KiB，Graphics 7012 → 7016 KiB。六张 PNG 与旧版 symmetric 逐字节一致。此包还包含未使用的评分脚本，后续分开打包，默认场景和原生库不变。
+The OPPO first crashed when looking up an artboard name that does not exist; see `build/input/final1/crash.log`. Inside `File::artboard`, the Unity library initializes `ComponentBase::name()::defaultValue`, and the address it wrote to belonged to a read-only weak symbol of the same name exported by the plugin. After a linker export map was added on Android, the same lookup no longer crashes. The build now enforces that the plugin exports only `rive_atlas_init`.
 
-OPPO PID 27357，`build/input/vvl/`，分包后启用 Vulkan 验证层及 Thread Safety 再跑 50 轮。Native Heap 218308 → 215556 KiB，Graphics 7012 → 7016 KiB，六张 PNG 与普通版完全相同。两条报错仍是下文空宿主也能复现的设备扩展依赖和呈现信号量复用。没有 01762、图像布局或线程冲突报错。测试后已删除样例私有验证配置。
+The iOS static link showed a related problem: the default value sat in `__TEXT,__const` with a separate initialization guard. After the switch to C++17, `nm -m ... | c++filt` shows both in `__DATA,__data`. This check does not prove that the whole ABI matches.
 
-OPPO PID 29008，`build/inputs-extra/`。用同版原生库和锁定的 Runtime 测试文件跑额外探针。`state_machine_triggers` 的 `Trigger 1` 只让第一个实例出现 Timeline 1；`data_binding_test` 的 artboard-1 在推进后读到宽度 203.25、文字“Rive 中文”、RGBA 03c71283、orient=true，另一个实例保留 100、bound text、红色和 false。`data_binding_test_triggers` 接受绑定触发器，`focus_traversal` 接受 Tab 按下和松开、拒绝普通文字，`scroll_test` 中心滚动返回 1。只检查接口返回和读值，未验证文字排版、滚动距离或触发器的所有后续动画。
+### Android: interactive probes and 50 rounds pass
 
-OPPO PID 29697，`build/input/official/`，不含诊断接口。用 `RIVE_SAMPLE=rating bash scripts/android.sh --offline` 构建，按下文安装后运行 `adb -s "$ANDROID_SERIAL" shell am start -S -W -n dev.riveatlas.sample/.Atlas`。等待 OnGodotMainLoopStarted 后，用 `adb -s "$ANDROID_SERIAL" shell input tap X 530` 依次点 340、950、1556、1102、1402（本机横屏 2400×1080）。空白前后截图逐字节相同，之后恰好收到 1、5、2、4 四个 Star 事件，五颗星中心像素与屏幕文字吻合。先导轮误把启动画面当成初始状态，已保留在 pilot 下。当前 OPPO 留在评分样例。
+**Default sample**, PID 25555, `build/input/ui/`. Before the create and destroy rounds, the default scene ran three official files:
 
-`build/Atlas.app` 和 `build/input/official/Atlas.app` 分别为验收、评分开发签名包。iPhone 报 `passcodeRequired: true`，未安装交互版。解锁后按下文命令先检查默认包，再装评分包点星，核对星数和 Godot 文字。没有验证真实多指并发、鼠标、实体键盘、文字编辑和枚举绑定。没有安装编辑器、操作正式应用或发布。
+- `rating.riv`, two 256-pixel instances of one atlas opened by name. One was written to 2; the other had its fourth star pressed and released. The events received were exactly `[0, Star, 2]` and `[1, Star, 4]`.
+- `light_switch.riv`, two switches turned off and only the second reset. They read off and on.
+- `drag_event.riv`. Writing `isClicked` on the first instance left the second `false`, and a missing path was rejected. The second instance received a press, two moves, and a cancel. Drag displacement was not asserted.
 
-## 原布尔版双端基线（5bb45bc8，非交互版结果）
+All 50 rounds then passed. Native Heap went from 149732 to 144460 KiB and Graphics from 7012 to 7016 KiB. The six PNG files are byte-identical to the older `symmetric` run. This package also contained the unused rating script. The samples were packaged separately afterwards, with the default scene and the native library unchanged.
 
-使用本仓库构建的 `dev.riveatlas.sample`。两端都用 Godot 4.8 官方 release 模板，APK 采用 debug 签名，iOS 用开发签名。`apksigner verify` 和 `codesign --verify --deep --strict` 通过。没有安装编辑器或发布。
+**With validation layers**, PID 27357, `build/input/vvl/`. After the split, 50 more rounds ran with the Vulkan validation layers and Thread Safety. Native Heap went from 218308 to 215556 KiB and Graphics from 7012 to 7016 KiB. The six PNG files are identical to the ordinary run. The only two errors were the device extension dependency and the reuse of the presentation semaphore, which an empty host also reproduces (see below). There was no 01762, image layout, or thread conflict error. The sample's private validation settings were deleted after the test.
 
-| 真机 | 渲染 | 修复版独立启动 | 第 50 轮截图 |
+**Extra probes**, PID 29008, `build/inputs-extra/`, with the same native library and test files from the pinned Runtime:
+
+- `state_machine_triggers`: firing `Trigger 1` made `Timeline 1` appear only on the first instance.
+- `data_binding_test`: after an advance, `artboard-1` read back width 203.25, the text `Rive 中文`, RGBA `03c71283`, and `orient=true`. The other instance kept 100, `bound text`, red, and `false`.
+- `data_binding_test_triggers` accepted a bound trigger.
+- `focus_traversal` accepted Tab press and release and rejected ordinary text.
+- `scroll_test` returned 1 for a scroll at the center.
+
+These probes checked return values and read-back values only. Text layout, scroll distance, and the animations that follow a trigger were not verified.
+
+**Rating sample without diagnostics**, PID 29697, `build/input/official/`. It was built with `RIVE_SAMPLE=rating bash scripts/android.sh --offline`, installed as described under [Reproduce](#reproduce), and started with `adb -s "$ANDROID_SERIAL" shell am start -S -W -n dev.riveatlas.sample/.Atlas`. After `OnGodotMainLoopStarted`, `adb -s "$ANDROID_SERIAL" shell input tap X 530` tapped X = 340, 950, 1556, 1102, and 1402 in turn on the 2400×1080 landscape screen.
+
+The screenshots before and after the blank tap are byte-identical. The four star taps returned exactly four `Star` events, 1, 5, 2, and 4, and the center pixels of the five stars agree with the on-screen text. A pilot run mistook the splash screen for the initial state; it is kept under `pilot`. The OPPO was left on the rating sample.
+
+### iOS: built and signed, not run
+
+`build/Atlas.app` and `build/input/official/Atlas.app` are the development-signed acceptance and rating packages. The iPhone reported `passcodeRequired: true`, so the interactive version was not installed. The plan after unlocking was to check the default package with the commands below, then install the rating package, tap stars, and compare the star count with the Godot label.
+
+### Not verified at this revision
+
+Real concurrent multi-touch, the mouse, a hardware keyboard, text editing, and enum bindings.
+
+## 5bb45bc8: the original boolean-only version on both platforms
+
+These results are for the version that exposed only `set_bool`. They do not cover the interactive API. The same standalone sample passed on both devices, and the result holds only for that standalone sample under the conditions in the [integration guide](GUIDE.md).
+
+Both platforms used the official Godot 4.8 release templates. The APK was debug-signed and the iOS app development-signed. `apksigner verify` and `codesign --verify --deep --strict` passed.
+
+| Device | Rendering | Independent launches of the fixed build | Round 50 screenshot |
 |---|---|---|---|
-| OPPO PGAM10，Android 14，Adreno 644 | Vulkan 1.1.128 | 原采样普通两次、验证层一次；对称采样普通一次，各 50 轮后进入交互 | 1200×565，另有 1032² 原始图集 |
-| iPhone 16，iOS 27.2.1 | Metal | 对称采样，验证层一次、普通两次，各 50 轮后进入交互 | 1200×553，另有 1032² 原始图集 |
+| OPPO PGAM10, Android 14, Adreno 644 | Vulkan 1.1.128 | Original sampling: two ordinary and one with validation layers. Symmetric sampling: one ordinary. Each ran 50 rounds and then became interactive. | 1200×565, plus the raw 1032² atlas |
+| iPhone 16, iOS 27.2.1 | Metal | Symmetric sampling: one with validation and two ordinary. Each ran 50 rounds and then became interactive. | 1200×553, plus the raw 1032² atlas |
 
-每次启动复用一个 Godot 进程，依次添加和移除 50 个 `School` 子树。每轮先拒绝 0、17、坏字节，再用同一对象成功打开单角色，拒绝重复打开，提交一帧后直接丢弃最后一个引用，检查 RD 纹理失效。随后为 3 个独立实例创建 1032×1032 图集，推进 96 帧，重复关闭。每轮要求会话和上下文计数从 1/1 回到 0/0。第 51 个子树常驻，可点左、中、右切换。
+The procedure was the create and destroy rounds described under [What the acceptance sample checks](#what-the-acceptance-sample-checks), without the interactive API checks and without the concurrent upload.
 
-第 5、50 轮均执行相同的五次视口截图和一次图集回读，关闭后留出采样窗口，比较同进程的两次快照。预设上限为 Android Native Heap 和 Graphics 各增长 16 MiB，iOS phys_footprint 增长 32 MiB。计数只跟踪桥直接持有的对象，两点差异不是峰值、长期趋势或零泄漏证明。没有故意在后台线程释放对象，该错误分支按设计会泄漏。
+At frame 39 the middle actor served as the reference. On the OPPO the left and right distances were 12.24 and 0.26. The raw atlas was read from the rendering device only after frame 95, and the session was closed right after.
 
-`stage.gd` 检查越界和不存在的输入均返回 false。第 20、44、68 帧分别打开左侧、切到右侧、全部关闭。读取运行时动画名，`BodyisOn` 记 1，`BodyisOff` 记 0，两者须互斥。每轮第 15、39、63、91 帧均为 `000 → 100 → 001 → 000`。退出时实际检查纹理宽高归零、旧 RID 从 RD 注销、关闭后拒绝推进。Godot 4.8 的 `Texture2DRD` 解绑定后仍返回旧 RID 数字，因此用 `RenderingDevice.texture_is_valid` 判断所有权。
+The first frame was visible on the OPPO. Godot's tracker starts the image at `UNDEFINED`, though, and the first layout transition is allowed to discard existing contents. This one device's result does not guarantee a valid first frame on other GPUs.
 
-第 39 帧用中间角色作对照：按精灵中心裁取 `(-130,-153)` 起的 260×278 区域，对应像素 RGB 绝对差之和取平均。OPPO 为 12.24/0.26。逐格检查第 0、15、39、63、91 帧。第 95 帧后才从 RD 读原图集，检查每格非空、两像素外边及未用格 alpha 全零；读回可能改变布局，随后直接关闭。首帧在 OPPO 可见，但 Godot 跟踪器从 UNDEFINED 开始，首个布局转换允许丢弃已有内容，不能由该机结果保证其他 GPU 首帧有效。
+### Android: Graphics growth fell from 4168 to 4 KiB with symmetric sampling
 
-## OPPO 对称采样后 Graphics 增量从 4168 降到 4 KiB
+The first three launches took screenshots and read the atlas back only in round 50. The fourth launch kept `libriveatlas.so` byte-identical and did the same sampling in round 5 as well. Graphics then read 7012 → 7016 KiB and Native Heap 151840 → 146920 KiB.
 
-前三次仅第 50 轮截图和回读。第四次保持 `libriveatlas.so` 逐字节相同，第 5 轮也截图和回读。Graphics 为 7012 → 7016 KiB，Native Heap 为 151840 → 146920 KiB。结果支持原差值来自首次回读与截图的开销，未见第 5 至 50 轮间再多留一块图集。没有单独追踪分配器。`symmetric/early/` 保留第 5 轮文件，六张 PNG 与第 50 轮及前三次启动逐字节相同。
+This supports the reading that the earlier difference was the one-time cost of the first readback and screenshot, and that no extra atlas was retained between rounds 5 and 50. The allocator itself was not traced. `symmetric/early/` keeps the round 5 files; its six PNG files are byte-identical to round 50 and to the first three launches.
 
-原始输出在 `build/review/<目录>/`，含 `console.log`、`atlas.txt`、`5.mem`、`50.mem` 和 PNG。下表是第 50 轮相对第 5 轮的增量。
+Raw output is in `build/review/<directory>/`: `console.log`, `atlas.txt`, `5.mem`, `50.mem`, and the PNG files. The table gives round 50 minus round 5.
 
-| 目录 | PID | Native Heap (KiB) | Graphics (KiB) |
+| Directory | PID | Native Heap (KiB) | Graphics (KiB) |
 |---|---:|---:|---:|
 | android1 | 8564 | +5272 | +4168 |
 | android2 | 9487 | +1932 | +4168 |
 | vvl | 10637 | +9200 | +4168 |
 | symmetric | 14313 | −4920 | +4 |
 
-`vvl/console.log` 明确列出 `Loaded layer VK_LAYER_KHRONOS_validation`、Core Checks 和 Thread Safety。到 PASS 未见图像视图 01762、布局或线程冲突错误。**整个宿主仍有两条验证错误**：创建设备时 `VK_KHR_spirv_1_4` 缺 `VK_KHR_shader_float_controls`（01387），以及呈现用二进制信号量可能过早复用。桥使用现有设备，提交不带信号量。用同包名、同模板和验证层、同 project.godot，移除两个 Rive 库和扩展，仅留空 Node2D 场景复测，PID 12147 也出现这两类错误（`control/console.log`，设备一次、信号量两次）。这不能证明其他负载下队列安全。对照后已移除样例私有验证配置，装回普通样例。
+`vvl/console.log` lists `Loaded layer VK_LAYER_KHRONOS_validation`, Core Checks, and Thread Safety. Up to `PASS` there was no image view 01762 error and no layout or thread conflict error.
 
-## iPhone 两次普通启动的六张 PNG 完全一致
+**The host as a whole still produced two validation errors.** At device creation, `VK_KHR_spirv_1_4` was enabled without `VK_KHR_shader_float_controls` (01387). The binary semaphore used for presentation could also be reused too early. The bridge uses the existing device and submits without semaphores.
 
-同版独立样例已在两台设备通过复核，仅适用于 README 所列隔离条件。以下三次 `check.sh` 都通过，`build/review/ios1` 至 `ios3` 保留 PID、日志、报告和图片。iOS 的 Godot release 模板未把进度打印到控制台，以应用容器中 `Documents/atlas.txt` 的 `PASS interactive` 为准。第一次检查取早了，等同一 PID 写完 PASS 后重新取证。
+A control run isolated these errors from the plugin. It used the same package name, template, validation layers, and `project.godot`, with both Rive libraries and the extension removed and only an empty `Node2D` scene left. That run, PID 12147, showed both kinds of error as well: the device error once and the semaphore error twice (`control/console.log`). This does not prove the queue is safe under other loads. The sample's private validation settings were removed after the control run and the ordinary sample was reinstalled.
 
-| 目录 | PID | Metal 队列 | 第 5 → 50 轮 footprint (KiB) | 增量 (KiB) |
+### iOS: the two ordinary launches produce six identical PNG files
+
+All three `check.sh` runs passed. `build/review/ios1` to `ios3` keep the PIDs, logs, reports, and images. The Godot release template on iOS does not print progress to the console, so the authority is `PASS interactive` in `Documents/atlas.txt` inside the app container. The first check was taken too early; the evidence was collected again after the same PID had written `PASS`.
+
+| Directory | PID | Metal queue class | Footprint, round 5 → 50 (KiB) | Change (KiB) |
 |---|---:|---|---|---:|
 | ios1 | 22061 | MTLDebugCommandQueue | 402738 → 411346 | +8608 |
 | ios2 | 22069 | AGXG17FamilyCommandQueue | 409586 → 390674 | −18912 |
 | ios3 | 22072 | AGXG17FamilyCommandQueue | 391762 → 389698 | −2064 |
 
-`ios1/console.log` 确认 Metal API Validation Enabled，未见 Metal 校验错误。每轮坏字节探针会打印一次 Bad header。使用 `--terminate-existing` 重启时前一个控制台末尾会记录 signal 9。三次的第 15、39、63、91 帧和 tiles 逐字节相同。普通两次首帧也逐字节相同（SHA-256 `201504a8…`），仅带校验那次不同（`7c015748…`）：三只都完整，2.06% 像素有差异，每通道最大差 2/255，原因未确定。详见 `ios2/cmp.log` 和 `ios3/cmp.log`。
+`ios1/console.log` confirms `Metal API Validation Enabled` and shows no Metal validation error. The garbage-bytes probe prints one `Bad header` line per round. Relaunching with `--terminate-existing` leaves a signal 9 at the end of the previous console log.
 
-三次启动各有一次 `NSMapGet` 空表提示。另用同一宿主去掉扩展列表、Rive framework、脚本和素材，仅保留空 Node2D 场景，PID 22078 同样出现该提示，见 `build/review/control/ios.log`。无需加载桥即可复现。另见 [压力测试与触摸实验](PERFORMANCE.md)，不扩大本次验收范围。
+Frames 15, 39, 63, 91 and the raw tiles are byte-identical across all three launches. The first frame is also byte-identical between the two ordinary launches (SHA-256 `201504a8…`). Only the validation launch differs (`7c015748…`): all three jellyfish are complete, 2.06% of the pixels differ, and the largest difference is 2/255 per channel. The cause is unknown. See `ios2/cmp.log` and `ios3/cmp.log`.
 
-## 重跑
+Each launch printed one `NSMapGet` empty-table message. The same host with the extension list, the Rive framework, the scripts, and the assets removed, leaving an empty `Node2D` scene, prints it too (PID 22078, `build/review/control/ios.log`). The message does not need the bridge.
 
-在 PATH 里的 Python 3 环境安装 Pillow（实测 13.0.0）。`scripts/check.sh` 还会调用 `scripts/pixels.py`，检查三格均可见、初始姿态一致、左侧单独响应和右侧切换。测试反例：用第 15 帧冒充第 39 帧时检查失败。回到 Off 不会把动画时间归零，不要求第 91 帧三格同像素。
+The stress tests and touch experiments in [PERFORMANCE.md](PERFORMANCE.md) do not widen the scope of this acceptance run.
 
-按 [README](README.md) 构建，只在授权设备执行。下列 `ANDROID_SERIAL` 和 `IOS_UDID` 由操作者明确设置。本次使用 OPPO `$ANDROID_SERIAL`、iPhone `$IOS_UDID`。
+## Reproduce
+
+Install Pillow in the Python 3 environment on your `PATH`; 13.0.0 was used. Follow the [build instructions](GUIDE.md#run-the-rating-example) and run only on devices you are authorized to use. Set `ANDROID_SERIAL` and `IOS_UDID` yourself. The recorded runs used the IDs in the table at the top.
 
 ```bash
 adb -s "$ANDROID_SERIAL" install -r build/apk/outputs/apk/debug/Atlas-debug.apk
@@ -131,7 +287,7 @@ python3 scripts/record_android.py "$ANDROID_SERIAL" build/repeat/android1
 python3 scripts/record_android.py "$ANDROID_SERIAL" build/repeat/android2
 for f in atlas{0,15,39,63,91}.png tiles.png; do cmp build/repeat/android{1,2}/"$f"; done
 
-# 在 APK 内显式启用验证层，无需修改手机全局设置。
+# Enable the validation layers inside the APK. No global phone setting is changed.
 curl -fL https://github.com/KhronosGroup/Vulkan-ValidationLayers/releases/download/vulkan-sdk-1.4.363.1/android-binaries-1.4.363.1.zip -o deps/layers.zip
 echo '2c17b00a95b18fd63244b27332ef86f45c9269769f798a6261ce80b869c41af4  deps/layers.zip' | shasum -a 256 -c -
 unzip -p deps/layers.zip '*arm64-v8a/libVkLayer_khronos_validation.so' > deps/libVkLayer_khronos_validation.so
@@ -145,12 +301,17 @@ adb -s "$ANDROID_SERIAL" shell run-as dev.riveatlas.sample rm vk_layer_settings.
 xcrun devicectl device install app --device "$IOS_UDID" build/Atlas.app
 mkdir -p build/review/ios1
 xcrun devicectl device process launch --device "$IOS_UDID" --terminate-existing --console -e '{"MTL_DEBUG_LAYER":"1"}' dev.riveatlas.sample >build/review/ios1/console.log 2>&1
-# 另一终端在同一进程 PASS interactive 后执行。普通两次去掉 -e 及其参数，输出换成 ios2、ios3。
+# In another terminal, once the same process has written PASS interactive:
 bash scripts/check.sh ios "$IOS_UDID" build/review/ios1
+# For the two ordinary launches, drop -e and its argument and write to ios2 and ios3.
 for f in atlas{0,15,39,63,91}.png tiles.png; do cmp build/review/ios{2,3}/"$f"; done
 ```
 
-`check.sh` 核对本地 C++ 源码哈希、包内 `stage.gd` 与本地脚本的 SHA-256、当前进程 PID。前三次旧报告缺脚本哈希，新检查拒绝了 PID 正确的 `android1` 旧报告。用错误 PID、空图集、非透明边、左右互换、重复第 15 帧代替第 39 帧的反例均被拒绝。原始输出与签名包不进 Git。以下 SHA-256 标识本机构建，不要求新签名值相同：
+`scripts/record_android.py` starts the sample, records its log, takes a `dumpsys meminfo` snapshot at each memory marker, waits for `PASS interactive`, and then runs `scripts/check.sh`. With `VALIDATE_VULKAN=1`, `scripts/android.sh` verifies the layer library, packages it, and starts Godot with `--gpu-validation`.
+
+`check.sh` verifies the local C++ source digest, the digest of the packaged `stage.gd` against the local script, and the PID of the running process. The first three reports of the 5bb45bc8 baseline predate the script digest, and the newer check rejected the old `android1` report even though its PID was correct.
+
+Raw output and signed packages are not in Git. These SHA-256 values identify the 5bb45bc8 baseline builds made on this machine. A new signed build is not expected to match them.
 
 ```text
 5bb45bc8e45daf8433d0b48e46645453e33a25924766c145adc5517a009a60fd  src/atlas.cpp
@@ -162,4 +323,20 @@ b58b5d64bed1b48e7f07f3b9387f674015b6b3c9eac89db98a14f5b95f70908b  Atlas.pck (sym
 37e54972b412231bf38abcd7ea1239e6bb00fbe012b89910b263c14a8469bb76  android/atlas39.png
 ```
 
-Android 启动日志报告 `project.binary` 读取错误 19 和 `xr/shaders/enabled` 未设置；此宿主只打入文本 `project.godot`，引擎回退后正常运行。未测原生宿主卸载重建、挂起恢复、设备丢失、长期内存趋势、其他 GPU、桌面或模拟器。RID 注销不能证明整进程零泄漏。性能见 PERFORMANCE，许可和 ABI 问题见 README。
+## Known gaps
+
+The Android startup log reports read error 19 for `project.binary` and an unset `xr/shaders/enabled`. The host packages only the text `project.godot`; the engine falls back to it and runs normally.
+
+Never tested on any revision:
+
+- Unloading and recreating the native host
+- Suspend and resume
+- Device loss
+- Long-term memory trends
+- Other GPUs, desktop, and simulators
+- Finger taps through the iOS input system
+- A real OS interruption of a gesture
+
+Listed as unverified at 452f8058, with no later run in this record that covers them: real concurrent multi-touch, the mouse, a hardware keyboard, text editing, and enum bindings.
+
+A RID being unregistered does not prove that the process leaks nothing. Performance is covered in [PERFORMANCE.md](PERFORMANCE.md), and the licensing and ABI questions in the [integration guide](GUIDE.md#before-you-ship).
