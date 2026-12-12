@@ -1,0 +1,14 @@
+/build/
+/deps/
+.godot/
+.gradle/
+*.uid
+*.riv
+*.so
+*.a
+*.dylib
+*.framework/
+*.mobileprovision
+*.p12
+*.keystore
+.DS_Store

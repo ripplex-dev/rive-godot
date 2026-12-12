@@ -1,0 +1,124 @@
+extends Control
+## Shows one atlas region. The owner advances and closes the shared atlas.
+
+const KEYS := {KEY_ESCAPE:256, KEY_ENTER:257, KEY_TAB:258, KEY_BACKSPACE:259,
+	KEY_INSERT:260, KEY_DELETE:261, KEY_RIGHT:262, KEY_LEFT:263, KEY_DOWN:264,
+	KEY_UP:265, KEY_PAGEUP:266, KEY_PAGEDOWN:267, KEY_HOME:268, KEY_END:269,
+	KEY_CAPSLOCK:280, KEY_SCROLLLOCK:281, KEY_NUMLOCK:282, KEY_PRINT:283, KEY_PAUSE:284,
+	KEY_KP_PERIOD:330, KEY_KP_DIVIDE:331, KEY_KP_MULTIPLY:332, KEY_KP_SUBTRACT:333,
+	KEY_KP_ADD:334, KEY_KP_ENTER:335, KEY_MENU:348}
+const WHEEL := [Vector2.DOWN, Vector2.UP, Vector2.RIGHT, Vector2.LEFT]
+
+var _atlas: RiveAtlas
+var _texture: Texture2DRD
+var _index: int
+var _source: Rect2
+var _pressed := {}
+var _mouse := Vector2.ZERO
+
+func _init():
+	focus_mode = FOCUS_ALL
+	var blend := CanvasItemMaterial.new()
+	blend.blend_mode = CanvasItemMaterial.BLEND_MODE_PREMULT_ALPHA
+	material = blend
+	mouse_exited.connect(_mouse_exit)
+	visibility_changed.connect(_cancel_if_hidden)
+
+func attach(atlas: RiveAtlas, texture: Texture2DRD, index := 0) -> bool:
+	detach()
+	if not atlas or not texture: return false
+	_source = atlas.region(index)
+	if not _source.has_area():
+		return false
+	_atlas = atlas
+	_texture = texture
+	_index = index
+	queue_redraw()
+	return true
+
+func detach():
+	_cancel()
+	_atlas = null
+	_texture = null
+	queue_redraw()
+
+func reset_actor() -> bool:
+	_cancel()
+	return _atlas != null and _atlas.reset_actor(_index)
+
+func _exit_tree():
+	_cancel()
+
+func _cancel_if_hidden():
+	if not is_visible_in_tree(): _cancel()
+
+func _notification(what):
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_APPLICATION_PAUSED:
+		_cancel()
+
+func _cancel():
+	if not _atlas: return
+	for id in _pressed:
+		_atlas.pointer(_index, "cancel", _pressed[id], id)
+	_pressed.clear()
+	_mouse_exit()
+
+func _mouse_exit():
+	if _atlas and not _pressed.has(0):
+		_atlas.pointer(_index, "exit", _mouse)
+
+func _rect() -> Rect2:
+	var side := minf(size.x, size.y)
+	var extent := Vector2(side, side)
+	return Rect2((size - extent) * 0.5, extent)
+
+func _has_point(point: Vector2) -> bool:
+	return _texture != null and _texture.get_width() > 0 and _rect().has_point(point)
+
+func _draw():
+	if _texture and _texture.get_width() > 0:
+		draw_texture_rect_region(_texture, _rect(), _source)
+
+func _gui_input(event: InputEvent):
+	if not _atlas or event.device == InputEvent.DEVICE_ID_EMULATION: return
+	if event is InputEventKey:
+		var key: int = KEYS.get(event.keycode, event.keycode)
+		if key >= KEY_F1 and key <= KEY_F25: key = 290 + key - KEY_F1
+		if key >= KEY_KP_0 and key <= KEY_KP_9: key = 320 + key - KEY_KP_0
+		var mods := int(event.shift_pressed) + 2*int(event.ctrl_pressed) + 4*int(event.alt_pressed) + 8*int(event.meta_pressed)
+		if _atlas.key_input(_index, key, mods, event.pressed, event.echo):
+			accept_event()
+		elif event.pressed and event.unicode >= 32 and not (event.ctrl_pressed or event.meta_pressed):
+			if _atlas.text_input(_index, String.chr(event.unicode)): accept_event()
+		return
+	var rect := _rect()
+	if not rect.has_area(): return
+	if not (event is InputEventScreenTouch or event is InputEventScreenDrag or event is InputEventMouse or event is InputEventPanGesture): return
+	var point: Vector2 = (event.position - rect.position) * _source.size / rect.size
+	var time := Time.get_ticks_usec() / 1000000.0
+	var id := 0
+	var button := 0
+	if event is InputEventScreenTouch or event is InputEventScreenDrag:
+		id = event.index + 1
+	elif event is InputEventPanGesture:
+		_atlas.scroll(_index, point, -event.delta * _source.size / rect.size, time)
+		return
+	else:
+		_mouse = point
+		if event is InputEventMouseButton:
+			if event.button_index >= MOUSE_BUTTON_WHEEL_UP:
+				if event.pressed and event.button_index <= MOUSE_BUTTON_WHEEL_RIGHT:
+					_atlas.scroll(_index, point, WHEEL[event.button_index - MOUSE_BUTTON_WHEEL_UP] * 48.0 * event.factor * _source.size / rect.size, time)
+				return
+			button = event.button_index - 1
+	if event is InputEventScreenDrag or event is InputEventMouseMotion:
+		if _pressed.has(id): _pressed[id] = point
+		if id == 0 or _pressed.has(id): _atlas.pointer(_index, "move", point, id, button, time)
+	elif event.canceled or not event.pressed:
+		if _pressed.erase(id):
+			_atlas.pointer(_index, "cancel" if event.canceled else "up", point, id, button)
+			if id != 0 or not rect.has_point(event.position): _atlas.pointer(_index, "exit", point, id)
+	elif rect.has_point(event.position):
+		grab_focus()
+		_pressed[id] = point
+		_atlas.pointer(_index, "down", point, id, button)

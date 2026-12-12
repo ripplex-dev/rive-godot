@@ -1,0 +1,50 @@
+--- a/servers/rendering/rendering_device.h
++++ b/servers/rendering/rendering_device.h
+@@ -1979,0 +1980 @@
++	int32_t external_vulkan_submit(uint64_t p_queue, uint64_t p_command, uint64_t p_fence);
+--- a/servers/rendering/rendering_device.cpp
++++ b/servers/rendering/rendering_device.cpp
+@@ -8985,0 +8986,10 @@
++extern "C" __attribute__((visibility("default"))) int32_t rive_godot_vk_submit_v1(uint64_t p_queue, uint64_t p_command, uint64_t p_fence) {
++	RenderingDevice *rd = RenderingDevice::get_singleton();
++	return rd ? rd->external_vulkan_submit(p_queue, p_command, p_fence) : -1;
++}
++
++int32_t RenderingDevice::external_vulkan_submit(uint64_t p_queue, uint64_t p_command, uint64_t p_fence) {
++	ERR_RENDER_THREAD_GUARD_V(-1);
++	return driver->external_vulkan_submit(main_queue, p_queue, p_command, p_fence);
++}
++
+--- a/servers/rendering/rendering_device_driver.h
++++ b/servers/rendering/rendering_device_driver.h
+@@ -440,0 +441 @@
++	virtual int32_t external_vulkan_submit(CommandQueueID, uint64_t, uint64_t, uint64_t) { return -1; }
+--- a/drivers/vulkan/rendering_device_driver_vulkan.h
++++ b/drivers/vulkan/rendering_device_driver_vulkan.h
+@@ -388,0 +389 @@
++	int32_t external_vulkan_submit(CommandQueueID p_id, uint64_t p_queue, uint64_t p_command, uint64_t p_fence) override final;
+--- a/drivers/vulkan/rendering_device_driver_vulkan.cpp
++++ b/drivers/vulkan/rendering_device_driver_vulkan.cpp
+@@ -599,0 +600 @@
++	_register_requested_device_extension(VK_KHR_SHADER_FLOAT_CONTROLS_EXTENSION_NAME, false);
+@@ -3221,0 +3223,15 @@
++int32_t RenderingDeviceDriverVulkan::external_vulkan_submit(CommandQueueID p_id, uint64_t p_queue, uint64_t p_command, uint64_t p_fence) {
++	const CommandQueue *info = (const CommandQueue *)p_id.id;
++	Queue &q = queue_families[info->queue_family][info->queue_index];
++	if (p_queue != (uint64_t)q.queue || bool(p_command) != bool(p_fence)) {
++		return -1;
++	}
++	VkCommandBuffer cmd = (VkCommandBuffer)p_command;
++	VkSubmitInfo submit = {};
++	submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
++	submit.commandBufferCount = 1;
++	submit.pCommandBuffers = &cmd;
++	MutexLock lock(q.submit_mutex);
++	return cmd ? vkQueueSubmit(q.queue, 1, &submit, (VkFence)p_fence) : vkQueueWaitIdle(q.queue);
++}
++
+--- a/platform/android/detect.py
++++ b/platform/android/detect.py
+@@ -93 +93 @@
+-    return "29.0.14206865"
++    return "28.2.13676358"

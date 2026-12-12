@@ -1,0 +1,19 @@
+config_version=5
+[application]
+config/name="Rive Atlas"
+run/main_scene="res://stage.tscn"
+run/max_fps=60
+[display]
+window/handheld/orientation=0
+window/frame_pacing/android/swappy_mode=0
+window/size/viewport_width=1200
+window/size/viewport_height=540
+window/stretch/mode="viewport"
+window/stretch/aspect="expand"
+[rendering]
+renderer/rendering_method="mobile"
+renderer/rendering_method.mobile="mobile"
+rendering_device/driver.ios="metal"
+rendering_device/driver.android="vulkan"
+driver/threads/thread_model=1
+environment/defaults/default_clear_color=Color(0.025,0.094,0.185,1)

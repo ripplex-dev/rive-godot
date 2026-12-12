@@ -1,0 +1,4 @@
+{
+  global: rive_atlas_init;
+  local: *;
+};
