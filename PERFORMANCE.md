@@ -32,13 +32,17 @@ Results are grouped by plugin revision, named by the first eight hex digits of t
 
 ## Repeat the five-step benchmark
 
-Follow the [build guide](GUIDE.md#run-the-rating-example) with `RIVE_SAMPLE=benchmark` instead of `rating`. This packages [the same driver](example/benchmark.gd) as `stage.gd` and includes the three pinned test assets. Use the ordinary build without validation layers. Record the PID at launch, keep the app in the foreground and wait for `BENCH PASS`. Copy the entire `ab` directory into a fresh output directory. On Android, use `adb -s "$ANDROID_SERIAL" exec-out run-as dev.riveatlas.sample tar -C files/ab -cf - | tar -xf - -C "$OUT"` with an empty `$OUT`. On iOS, use the `devicectl` command below with a new destination. Run from the matching source checkout:
+Follow the [build guide](GUIDE.md#run-the-rating-example) with `RIVE_SAMPLE=benchmark` instead of `rating`. This packages [the same driver](example/benchmark.gd) as `stage.gd` and includes the three pinned test assets. Use the ordinary build without validation layers. Record the PID at launch, keep the app in the foreground and wait for `BENCH PASS` from that PID. Copy the entire `ab` directory into a fresh output directory. On Android, use `adb -s "$ANDROID_SERIAL" exec-out run-as dev.riveatlas.sample tar -C files/ab -cf - . | tar -xf - -C "$OUT"` with an empty `$OUT`. On iOS, use the `devicectl` command below with a new destination. Run from the matching source checkout:
 
 ```bash
 python3 scripts/benchmark.py android "$OUT" "$PID"  # use ios for Metal
 ```
 
 The report checks the PID, renderer, source hashes, completion, frame sequence and state transitions. Keep each run's CSV files together. They contain no run ID, so never mix directories. Android reports -1 for footprint. The recorded `a9be911a` runs use the native source from `f783edd` and driver `b43440cb`.
+
+## 2dd1a529 on the OPPO: source preview
+
+PID 11718, `build/preview/oppo-bench`, validation off. The five steps passed the checked-in report. With 144 tori, two panels and 16 actors, the two 512-pixel steps averaged 53.31 FPS each. The ordinary 192-pixel steps averaged 60.04 and 59.99 FPS (P95 17.33 and 17.27 ms). None of these four steps exceeded 25 ms after warmup. Forced replay at 192 averaged 59.99 FPS but had 10 frames over 25 ms. Initial setup took 1.18 seconds and the first interval was 1.70 seconds.
 
 ## a9be911a on the iPhone 16: Metal
 

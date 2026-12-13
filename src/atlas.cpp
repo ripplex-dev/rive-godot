@@ -630,7 +630,16 @@ public:
               {i, String::utf8(e->name().c_str()), event_properties(e), report.secondsDelay()});
       }
     }
-    if (!session->draw(seconds)) {
+    bool submitted;
+#ifdef RIVE_METAL
+    // Drain temporary Metal objects even when the host has a long-lived render loop.
+    @autoreleasepool {
+      submitted = session->draw(seconds);
+    }
+#else
+    submitted = session->draw(seconds);
+#endif
+    if (!submitted) {
       close();
       return false;
     }

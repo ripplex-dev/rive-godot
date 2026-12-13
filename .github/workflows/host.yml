@@ -1,0 +1,19 @@
+name: Host checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Check sample input and lifecycle without mobile binaries
+        run: |
+          name=Godot_v4.8-stable_linux.x86_64
+          curl -fsSL "https://github.com/godotengine/godot/releases/download/4.8-stable/$name.zip" -o godot.zip
+          echo 'df6cc1aa1dab73ae61bfe9607a4cbcd8e9d8312f1c2792bc7234c2c3bb3b8893  godot.zip' | sha256sum -c -
+          unzip -q godot.zip
+          GODOT="$PWD/$name" bash tests/run.sh

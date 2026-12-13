@@ -72,7 +72,7 @@ Choose one platform. Both examples install `dev.riveatlas.sample` and restart it
 
 #### Android
 
-Put `gradle` and `adb` on `PATH`. Run `adb devices` and set `ANDROID_SERIAL` to the serial number of your test phone.
+Put `adb` on `PATH`. Run `adb devices` and set `ANDROID_SERIAL` to the serial number of your test phone. The included Gradle wrapper verifies the Gradle 9.8.2 distribution checksum.
 
 `engine.sh` downloads the Godot 4.8-stable source, checks its SHA-256, applies the patch, and compiles the ARM64 release template. Run it once, and again whenever `android/godot-4.8.patch` changes. `android.sh` then builds the plugin against that template and assembles a debug-signed APK.
 
@@ -100,6 +100,8 @@ xcrun devicectl device process launch --device "$IOS_UDID" --terminate-existing 
 Five stars and the caption `Tap a star to rate`. Tapping a star animates it in Rive and changes the caption to `N / 5`. Each event is also printed to the log as a `RATING` line.
 
 On the OPPO and iPhone 16, a tester held star 1 while pressing star 5 with a second finger, released both, then tapped 2 and 4. Each rating fired once on both phones. See the [device results](VALIDATION.md#physical-two-finger-rating-on-both-phones).
+
+To record a new trial, add `rive/trace_contacts=true` under `[application]` in `example/project.godot` before building. Only this opt-in mode writes `user://rating.txt`. Use `scripts/touches.py` from the same revision as the installed sample. The demo closes on pause and starts a fresh rating on resume. It tries one fresh atlas after a failed advance per foreground session. This does not recover a lost GPU device.
 
 The build scripts never install or upload anything; the `adb` and `devicectl` commands above are the only steps that touch a device. Do not commit certificates, templates, third-party libraries, `.riv` files, or build output.
 
@@ -301,15 +303,19 @@ This is not a promise of compatibility with everything the Rive editor can autho
 - More than one artboard and state machine per atlas
 - Responsive layout changes at run time
 
-Not tested at all: tearing down and recreating the native host, suspend and resume, device loss, long-term memory trends, other GPUs, desktop, and simulators. [VALIDATION.md](VALIDATION.md) lists what was and was not exercised.
+The rating demo resumed on the OPPO. Native host recreation, iOS suspend and resume, device loss, long-term memory trends, other GPUs, desktop and simulator rendering remain unverified. See [VALIDATION.md](VALIDATION.md).
 
 ## Before you ship
 
 Use the sample only for controlled internal tests. A successful build does not authorize distributing this plugin, the prebuilt runtime or the sample art. Keep application logic and simple UI in the host. Use an atlas only where independent Rive animation or interaction is needed, and stop drawing when the stage is inactive.
 
+`open` and the first `advance` can each block for more than a second on the tested OPPO. Prepare the scene before the interactive transition. Each atlas owns a render context and its own frame completion sequence. Sharing a context across atlases would require a common completion timeline. See [measurements](PERFORMANCE.md).
+
+Before a binary release, test lock and unlock, native host recreation, device loss and recovery, and additional Vulkan GPUs. The bridge queries physical device features, which alone does not prove what Godot enabled on the logical device. Confirm the selected Rive rendering path and test both MSAA and non-MSAA paths; a pass on one Adreno does not establish either path on other GPUs.
+
 ### Test hooks and build output
 
-`live_counts()`, `footprint_kib()`, `source_hash()`, and the Metal queue log line exist only in the acceptance sample's build. A standalone `scripts/plugin.sh` build and the rating sample do not contain them.
+`live_counts()`, `footprint_kib()`, `source_hash()`, and the Metal queue log line exist in the acceptance and benchmark builds. A standalone `scripts/plugin.sh` build and the rating sample do not contain them.
 
 ### ABI match with the prebuilt Rive library is only partly proven
 
@@ -329,9 +335,9 @@ Unity's `librive.so` embeds an NDK r27 C++ runtime. The bridge uses NDK 28.2 hea
 
 ### Third-party notices are incomplete
 
-The iOS sample links MoltenVK. Check its license and bundled dependencies separately. Also verify the notices for Skia-derived Rive code and the Vulkan Memory Allocator version inside Unity's Android library. Godot's copyright file lists its own copy of the allocator, which does not establish coverage for Unity's copy.
+The notice bundle includes the Skia BSD text, MoltenVK v1.4.2 license and Vulkan Memory Allocator v3.3.0 license. These are reference texts. Check the actual MoltenVK dependencies and the allocator inside the prebuilt Android library before distributing binaries. Godot's copy of the allocator cannot establish which version Rive linked.
 
-Both samples bundle `THIRD_PARTY_NOTICES.txt`. For your own integration, include the copy from `build/android/` or `build/ios/`. It contains the four top-level licenses below, Godot's `COPYRIGHT.txt`, the Independent JPEG Group acknowledgment and [12 pinned texts](scripts/notices.sha256) covering HarfBuzz, libhydrogen, JPEG, PNG, WebP, Luau and Lua, miniaudio, SheenBidi, Yoga and zlib.
+All samples bundle `THIRD_PARTY_NOTICES.txt`. Include the copy from `build/android/` or `build/ios/` in your app. It contains this project's MIT license, the four top-level licenses below, Godot's `COPYRIGHT.txt`, the Independent JPEG Group acknowledgment and [15 pinned texts](scripts/notices.sha256) covering the references above plus HarfBuzz, libhydrogen, JPEG, PNG, WebP, Luau and Lua, miniaudio, SheenBidi, Yoga and zlib.
 
 The references come from the Runtime dependency scripts. The iOS archive also records dependency paths for eight of these components. Its libpng path names the moving `libpng16` branch, and both binaries identify the library as `1.6.60.git`. The manifest pins the license text, not the exact libpng source that Unity compiled. Check the complete dependency inventory and any additional notices against upstream build records before distribution.
 
@@ -340,10 +346,10 @@ The top-level licenses of [Godot](https://github.com/godotengine/godot/blob/4.8-
 ### The sample assets are not cleared for redistribution
 
 - `rating.riv` comes from the rive-flutter example linked above.
-- `jellyfish_test.riv`, `click_event.riv`, `light_switch.riv`, and `drag_event.riv` come from `tests/unit_tests/assets/` in Rive Runtime.
+- `jellyfish_test.riv`, `click_event.riv`, `light_switch.riv`, `drag_event.riv`, `car_widgets_v01.riv` and `data_viz_demo.riv` come from `tests/unit_tests/assets/` in Rive Runtime.
 
 None of them has a separate redistribution grant, and the right to redistribute the jellyfish artwork and its embedded assets on their own is unconfirmed. They are for local testing only. Replace them with your own assets or obtain permission before any public release, and do not ship this repository's acceptance package or sample assets with a product.
 
-### This repository has no license
+### Source license
 
-No license has been chosen for the code in this repository itself.
+The original plugin, patches and examples are [MIT licensed](LICENSE). Godot retains its own MIT copyright. The bundled Gradle wrapper is Apache-2.0; see its [license](android/gradle/wrapper/LICENSE) and [notice](android/gradle/wrapper/NOTICE). This repository does not grant rights to third-party binaries or artwork downloaded separately.

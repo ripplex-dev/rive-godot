@@ -15,6 +15,7 @@ var _index: int
 var _source: Rect2
 var _pressed := {}
 var _mouse := Vector2.ZERO
+var _mouse_buttons := 0
 
 func _init():
 	focus_mode = FOCUS_ALL
@@ -61,6 +62,7 @@ func _cancel():
 	for id in _pressed:
 		_atlas.pointer(_index, "cancel", _pressed[id], id)
 	_pressed.clear()
+	_mouse_buttons = 0
 	_mouse_exit()
 
 func _mouse_exit():
@@ -120,10 +122,21 @@ func _gui_input(event: InputEvent):
 		if _pressed.has(id): _pressed[id] = point
 		if id == 0 or _pressed.has(id): _atlas.pointer(_index, "move", point, id, button, time)
 	elif event.canceled or not event.pressed:
+		if id == 0:
+			if event.canceled:
+				_mouse_buttons = 0
+			elif not (_mouse_buttons & (1 << button)):
+				return
+			else:
+				_mouse_buttons &= ~(1 << button)
+				if _mouse_buttons:
+					_atlas.pointer(_index, "up", point, id, button)
+					return
 		if _pressed.erase(id):
 			_atlas.pointer(_index, "cancel" if event.canceled else "up", point, id, button)
 			if id != 0 or not rect.has_point(event.position): _atlas.pointer(_index, "exit", point, id)
 	elif rect.has_point(event.position):
 		grab_focus()
+		if id == 0: _mouse_buttons |= 1 << button
 		_pressed[id] = point
 		_atlas.pointer(_index, "down", point, id, button)

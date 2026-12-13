@@ -11,12 +11,13 @@ Device results come from the standalone sample `dev.riveatlas.sample` on two pho
 
 ## How to read this record
 
-A revision is named by the first eight hex digits of the SHA-256 of `src/atlas.cpp`. The latest completed runs on both devices used **a9be911a**. Use the matching C++ and `stage.gd` revisions when verifying historical reports.
+A revision is named by the first eight hex digits of the SHA-256 of `src/atlas.cpp`. The latest revision tested on both devices was **a9be911a**. Use the matching C++ and `stage.gd` revisions when verifying historical reports.
 
 Each run is identified by its process ID and by an evidence directory under the local `build/` tree. That tree is ignored by Git, so the raw logs, screenshots, and signed packages exist only on the machine that produced them.
 
 | Revision | Android (OPPO) | iOS (iPhone 16) |
 |---|---|---|
+| **2dd1a529** | 50 rounds each with and without Vulkan validation, including the long-press regression. | Signed and verified only. Device locked. |
 | **a9be911a** | Vulkan v2 passed 50 rounds each with and without validation, including concurrent uploads. | 50 rounds each with and without Metal API Validation, including synthetic concurrent input. |
 | 4e84ec3c | APK built and signature verified. OPPO disconnected. | Signed sample installed. Device locked before launch. |
 | fd64bbaa | 50 rounds pass on the patched template with Vulkan validation layers and concurrent uploads. The rating sample returns the tapped ratings. No 50-round run of the final package without the layers. | 50 rounds pass with and without Metal API Validation. The validation run used the previous `stage.gd`. The new rating package was not touch-tested. |
@@ -68,6 +69,19 @@ Limits of this test:
 
 Negative tests confirmed that the checks reject a wrong PID, an empty atlas, non-transparent margins, swapped left and right sprites, and frame 15 passed off as frame 39.
 
+## 2dd1a529: source preview
+
+Local evidence: `build/preview/`. The stage was `a2440200` and the control was `836815c6`. Both OPPO runs passed the report and pixel checks. All six PNGs matched byte for byte. The validation log confirmed Core Checks and Thread Safety with no Vulkan validation errors. The private validation settings were removed.
+
+| Run | PID | Native Heap, rounds 5 → 50 (KiB) | Graphics (KiB) |
+|---|---:|---:|---:|
+| `regular/` | 9105 | 151304 → 149088 | 15308 → 15308 |
+| `vvl/` | 10214 | 215796 → 213804 | 15312 → 15312 |
+
+Both standalone plugins built. The four Android packages passed signature and 16 KiB alignment checks. The iOS stage and rating apps passed deep signature checks. The simulator plugin linked. The new per-draw Metal autorelease pool has not been exercised on a phone. `bash tests/run.sh` checks overlapping mouse buttons, long press, pause, resume and bounded retry with a stand-in atlas in headless Godot 4.8. It does not simulate GPU failure or physical fingers.
+
+The OPPO rating sample (`45632238`, PID 12423) survived three consecutive trips to Home and back in the same process. After each resume, an ADB tap returned the expected `Star` value: 2, 4, then 5 (`resume*.log`). This checks foreground recovery, not lock screen or device loss. The ordinary stage APK was restored after testing.
+
 ## a9be911a: tracked Metal texture and Vulkan v2
 
 Local evidence: `build/atlas-v2/`. These are SHA-256 digests, not commit IDs.
@@ -91,14 +105,21 @@ efcd51123767ab44efc75c4f0d787ce39429a5b585d16e00ac54a9dd2c03468f  example/rating
 
 Both runs passed the cancellation and two-control overlap checks. The raw atlas and frames 15, 39, 63 and 91 matched byte for byte. Frame 0 differed but all three actors were visible in both captures. The validation log contains 50 expected invalid-file messages and one unresolved `NSMapGet` null-table warning. No Metal validation error appeared. The validation process was terminated after capture for a relaunch. One earlier relaunch failed to return a PID; the last ordinary launch was not collected. No second ordinary pass, sustained performance result or physical multi-touch claim follows from these runs.
 
-Offline replay from the repository root with Pillow installed:
+Offline replay of these historical reports requires the archived APK and evidence directories on the original test machine. Use the native source at `f783edd` and extract the exact stage from the archived APK. The current stage includes additional tests and must fail the old report's digest check. For fresh runs use [Reproduce](#reproduce).
 
 ```bash
+set -e
+root=$PWD
+snapshot=$(mktemp -d)
+mkdir "$snapshot/src" "$snapshot/example"
+git show f783edd:src/atlas.cpp > "$snapshot/src/atlas.cpp"
+unzip -p build/atlas-v2/stage.apk assets/stage.gd > "$snapshot/example/stage.gd"
 for run in ios1:22575 metal:22588; do
-  dir=build/atlas-v2/${run%:*}
-  python3 scripts/report.py ios "$dir" "${run#*:}"
+  dir="$root/build/atlas-v2/${run%:*}"
+  (cd "$snapshot" && python3 "$root/scripts/report.py" ios "$dir" "${run#*:}")
   python3 scripts/pixels.py "$dir"
 done
+rm -r "$snapshot"
 ```
 
 The Android engine exports `rive_godot_vk_submit_v2`. The standalone plugin and all three APK bridges import it. The AAR has only `libgodot_android.so` and `libc++_shared.so` under `jni/arm64-v8a/`. All three APKs passed `apksigner verify` and `zipalign -c -P 16 4`. Only `vvl.apk` bundles the validation layer. Both iOS packages passed deep signature checks. Only acceptance builds contain the three diagnostic methods. The iOS Simulator plugin linked, but the [Godot simulator limitation](GUIDE.md#simulator-link-check) prevented running the sample.
