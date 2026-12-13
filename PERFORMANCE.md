@@ -2,7 +2,7 @@
 
 Revision `a9be911a` was measured on both phones: Vulkan v2 on the OPPO and the tracked Metal texture on the iPhone 16.
 
-These are frame-rate, load-time, and memory measurements from a stress scene on the two test phones. The original notes date them 2026-12-13; the evidence files on the test machine are timestamped the morning of 2026-12-12 US Pacific time, which is 2026-12-13 in UTC+8. The [integration guide](GUIDE.md) covers building and the API, and [VALIDATION.md](VALIDATION.md) covers correctness.
+These are frame-rate, load-time, and memory measurements from a stress scene on the two test phones. The latest OPPO run used `2dd1a529`. The [integration guide](GUIDE.md) covers building and the API, and [VALIDATION.md](VALIDATION.md) covers correctness.
 
 The headline result: on the OPPO, with 144 rotating tori, two Rive panels, and 16 jellyfish all playing, choosing a 192-pixel tile to match the size the jellyfish are displayed at reaches about 60 FPS. Large or close-up artwork should still get the tile size its on-screen sharpness needs.
 

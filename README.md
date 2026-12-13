@@ -42,6 +42,6 @@ See [how to load, animate, and release the atlas](GUIDE.md#display-an-atlas-tile
 
 ## Project status
 
-Experimental [MIT](LICENSE) source preview. Tested on an OPPO PGAM10 and an iPhone 16. No runtime binaries or Rive artwork are distributed here. The Gradle wrapper has its own [license](android/gradle/wrapper/LICENSE) and [notice](android/gradle/wrapper/NOTICE). Review the [ABI and redistribution limits](GUIDE.md#before-you-ship) before shipping.
+Experimental [MIT](LICENSE) source preview. The OPPO PGAM10 passed the current device suite. The iPhone 16 passed on the previous native revision; the current Metal build has only been signed and verified. No runtime binaries or Rive artwork are distributed here. The Gradle wrapper has its own [license](android/gradle/wrapper/LICENSE) and [notice](android/gradle/wrapper/NOTICE). Review the [ABI and redistribution limits](GUIDE.md#before-you-ship) before shipping.
 
 Run the [host checks](tests/run.sh) with `bash tests/run.sh` and Godot 4.8 on `PATH` (or set `GODOT` to its executable). CI exercises input and recovery with a stand-in atlas, not the native renderer. Run the [device benchmark](PERFORMANCE.md#repeat-the-five-step-benchmark) separately. When reporting a rendering problem, include the plugin commit, engine version, GPU, OS and renderer. Remove device identifiers and signing details from logs.

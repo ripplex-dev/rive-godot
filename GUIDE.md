@@ -11,7 +11,7 @@
 | Android | **You must ship a patched Godot export template built from this repository.** The official template does not export the function the plugin submits GPU work through, and the plugin has no fallback. See [The Android template patch](#the-android-template-patch). |
 | iOS | The official 4.8 export template works unchanged. |
 | Build host | The scripts target macOS on Apple silicon and were tested nowhere else. |
-| Maturity | Internal evaluation only. The tracked Metal path passed on one iPhone and Vulkan v2 passed on one OPPO, each with and without API validation. See [Before you ship](#before-you-ship). |
+| Maturity | Experimental. Vulkan v2 passed on one OPPO with and without validation. The iPhone validation runs predate the per-frame Metal autorelease pool. See [Before you ship](#before-you-ship). |
 
 Device results are in [VALIDATION.md](VALIDATION.md) and frame-rate and load-time measurements in [PERFORMANCE.md](PERFORMANCE.md). This page covers what you need to build, run, and integrate.
 
@@ -241,7 +241,7 @@ func _exit_tree():
 
 The control draws its tile as a centered square and takes input only inside that square; the area around it passes input through. It handles touch IDs, mouse hover and buttons, dragging, the wheel, pan gestures, and keyboard focus. It cancels unfinished gestures when the app loses focus or pauses and when the control is hidden or leaves the tree. It ignores Godot's emulated input events, so do not feed the same touch to Rive a second time as a mouse pointer.
 
-When several controls share one atlas, the host still advances it once per frame. Before closing, call `detach()` on each control.
+When several controls share one atlas, the host still advances it once per frame. On pause, stop advancing, detach every control and close the atlas. On resume, reopen it and reattach the controls. Save any state you want to restore in the host, since reopening starts fresh.
 
 A custom host calls these directly:
 
@@ -307,7 +307,7 @@ The rating demo resumed on the OPPO. Native host recreation, iOS suspend and res
 
 ## Before you ship
 
-Use the sample only for controlled internal tests. A successful build does not authorize distributing this plugin, the prebuilt runtime or the sample art. Keep application logic and simple UI in the host. Use an atlas only where independent Rive animation or interaction is needed, and stop drawing when the stage is inactive.
+The [MIT license](LICENSE) covers the plugin source. It does not grant rights to third-party runtime binaries or sample artwork. We recommend keeping the assembled sample for internal testing until you clear those rights. Keep application logic and simple UI in the host. Use an atlas only where independent Rive animation or interaction is needed, and stop drawing when the stage is inactive.
 
 `open` and the first `advance` can each block for more than a second on the tested OPPO. Prepare the scene before the interactive transition. Each atlas owns a render context and its own frame completion sequence. Sharing a context across atlases would require a common completion timeline. See [measurements](PERFORMANCE.md).
 
