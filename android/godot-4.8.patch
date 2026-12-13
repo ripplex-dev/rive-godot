@@ -1,10 +1,21 @@
 --- a/servers/rendering/rendering_device.h
 +++ b/servers/rendering/rendering_device.h
-@@ -1979,0 +1980 @@
+@@ -1977,6 +1977,7 @@
+ 
+ 	bool is_composite_alpha_supported() const;
+ 
 +	int32_t external_vulkan_submit(uint64_t p_queue, uint64_t p_command, uint64_t p_fence, RID p_atlas);
+ 	uint64_t get_driver_resource(DriverResource p_resource, RID p_rid = RID(), uint64_t p_index = 0);
+ 
+ 	String get_driver_and_device_memory_report() const;
 --- a/servers/rendering/rendering_device.cpp
 +++ b/servers/rendering/rendering_device.cpp
-@@ -8985,0 +8986,24 @@
+@@ -8981,6 +8981,30 @@
+ 	frames[frame].timestamp_names[frames[frame].timestamp_count] = p_name;
+ 	frames[frame].timestamp_cpu_values[frames[frame].timestamp_count] = OS::get_singleton()->get_ticks_usec();
+ 	frames[frame].timestamp_count++;
++}
++
 +extern "C" __attribute__((visibility("default"))) int32_t rive_godot_vk_submit_v2(uint64_t p_queue, uint64_t p_command, uint64_t p_fence, uint64_t p_atlas) {
 +	RenderingDevice *rd = RenderingDevice::get_singleton();
 +	return rd ? rd->external_vulkan_submit(p_queue, p_command, p_fence, RID::from_uint64(p_atlas)) : -1;
@@ -27,21 +38,44 @@
 +		tracker->usage_access = RDD::BARRIER_ACCESS_SHADER_READ_BIT;
 +	}
 +	return result;
-+}
-+
+ }
+ 
+ uint64_t RenderingDevice::get_driver_resource(DriverResource p_resource, RID p_rid, uint64_t p_index) {
 --- a/servers/rendering/rendering_device_driver.h
 +++ b/servers/rendering/rendering_device_driver.h
-@@ -440,0 +441 @@
+@@ -438,6 +438,7 @@
+ 
+ 	// ----- QUEUE -----
+ 
 +	virtual int32_t external_vulkan_submit(CommandQueueID, uint64_t, uint64_t, uint64_t) { return -1; }
+ 	virtual CommandQueueID command_queue_create(CommandQueueFamilyID p_cmd_queue_family, bool p_identify_as_main_queue = false) = 0;
+ 	virtual Error command_queue_execute_and_present(CommandQueueID p_cmd_queue, VectorView<SemaphoreID> p_wait_semaphores, VectorView<CommandBufferID> p_cmd_buffers, VectorView<SemaphoreID> p_cmd_semaphores, FenceID p_cmd_fence, VectorView<SwapChainID> p_swap_chains) = 0;
+ 	virtual void command_queue_free(CommandQueueID p_cmd_queue) = 0;
 --- a/drivers/vulkan/rendering_device_driver_vulkan.h
 +++ b/drivers/vulkan/rendering_device_driver_vulkan.h
-@@ -388,0 +389 @@
+@@ -386,6 +386,7 @@
+ 	};
+ 
+ public:
 +	int32_t external_vulkan_submit(CommandQueueID p_id, uint64_t p_queue, uint64_t p_command, uint64_t p_fence) override final;
+ 	virtual CommandQueueID command_queue_create(CommandQueueFamilyID p_cmd_queue_family, bool p_identify_as_main_queue = false) override final;
+ 	virtual Error command_queue_execute_and_present(CommandQueueID p_cmd_queue, VectorView<SemaphoreID> p_wait_semaphores, VectorView<CommandBufferID> p_cmd_buffers, VectorView<SemaphoreID> p_cmd_semaphores, FenceID p_cmd_fence, VectorView<SwapChainID> p_swap_chains) override final;
+ 	virtual void command_queue_free(CommandQueueID p_cmd_queue) override final;
 --- a/drivers/vulkan/rendering_device_driver_vulkan.cpp
 +++ b/drivers/vulkan/rendering_device_driver_vulkan.cpp
-@@ -599,0 +600 @@
+@@ -597,6 +597,7 @@
+ 	_register_requested_device_extension(VK_NV_RAY_TRACING_VALIDATION_EXTENSION_NAME, false);
+ 	_register_requested_device_extension(VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME, false);
+ 	_register_requested_device_extension(VK_KHR_RAY_QUERY_EXTENSION_NAME, false);
 +	_register_requested_device_extension(VK_KHR_SHADER_FLOAT_CONTROLS_EXTENSION_NAME, false);
-@@ -3221,0 +3223,15 @@
+ 	_register_requested_device_extension(VK_KHR_SPIRV_1_4_EXTENSION_NAME, false);
+ 
+ 	// We don't actually use this extension, but some runtime components on some platforms
+@@ -3218,6 +3219,21 @@
+ }
+ 
+ // ----- QUEUE -----
++
 +int32_t RenderingDeviceDriverVulkan::external_vulkan_submit(CommandQueueID p_id, uint64_t p_queue, uint64_t p_command, uint64_t p_fence) {
 +	const CommandQueue *info = (const CommandQueue *)p_id.id;
 +	Queue &q = queue_families[info->queue_family][info->queue_index];
@@ -56,9 +90,17 @@
 +	MutexLock lock(q.submit_mutex);
 +	return cmd ? vkQueueSubmit(q.queue, 1, &submit, (VkFence)p_fence) : vkQueueWaitIdle(q.queue);
 +}
-+
+ 
+ RDD::CommandQueueID RenderingDeviceDriverVulkan::command_queue_create(CommandQueueFamilyID p_cmd_queue_family, bool p_identify_as_main_queue) {
+ 	DEV_ASSERT(p_cmd_queue_family.id != 0);
 --- a/platform/android/detect.py
 +++ b/platform/android/detect.py
-@@ -93 +93 @@
+@@ -90,7 +90,7 @@
+ 
+ # This is kept in sync with the value in 'platform/android/java/app/config.gradle'.
+ def get_ndk_version():
 -    return "29.0.14206865"
 +    return "28.2.13676358"
+ 
+ 
+ # This is kept in sync with the value in 'platform/android/java/app/config.gradle'.

@@ -30,6 +30,16 @@ Results are grouped by plugin revision, named by the first eight hex digits of t
 | [Interactive version](#452f8058-tile-size-comparison-in-one-process-on-the-oppo) | 452f8058 | OPPO |
 | [Boolean-only baseline](#5bb45bc8-boolean-only-baseline-on-both-phones) | 5bb45bc8 | both |
 
+## Repeat the five-step benchmark
+
+Follow the [build guide](GUIDE.md#run-the-rating-example) with `RIVE_SAMPLE=benchmark` instead of `rating`. This packages [the same driver](example/benchmark.gd) as `stage.gd` and includes the three pinned test assets. Use the ordinary build without validation layers. Record the PID at launch, keep the app in the foreground and wait for `BENCH PASS`. Copy the entire `ab` directory into a fresh output directory. On Android, use `adb -s "$ANDROID_SERIAL" exec-out run-as dev.riveatlas.sample tar -C files/ab -cf - | tar -xf - -C "$OUT"` with an empty `$OUT`. On iOS, use the `devicectl` command below with a new destination. Run from the matching source checkout:
+
+```bash
+python3 scripts/benchmark.py android "$OUT" "$PID"  # use ios for Metal
+```
+
+The report checks the PID, renderer, source hashes, completion, frame sequence and state transitions. Keep each run's CSV files together. They contain no run ID, so never mix directories. Android reports -1 for footprint. The recorded `a9be911a` runs use the native source from `f783edd` and driver `b43440cb`.
+
 ## a9be911a on the iPhone 16: Metal
 
 PID 23544. The `b43440cb` driver, three Rive files and project settings matched the previous iPhone pack byte for byte. All 1,800 animation masks matched the earlier iPhone run. Each step measured the last 300 of 360 frames.
@@ -106,11 +116,11 @@ While the local script `bash build/cancel/verify-ios.sh ab` was polling, the fil
 xcrun devicectl device copy from --device "$IOS_UDID" --domain-type appDataContainer --domain-identifier dev.riveatlas.sample --source Documents/ab --destination build/cancel/ab/full
 ```
 
-The recomputation uses `build/ab/report.py` with its base pointed at `build/cancel/ab/full`, the PID taken from the parent directory's `ios.pid`, the driver taken from `build/ab/stage.gd`, and the backend check set to Metal. It verified the process, both source digests, the frame numbers, and the states; see `build/cancel/ab/report.txt`. The driver and raw data exist only on the test machine.
+The recomputation uses `build/ab/report.py` with its base pointed at `build/cancel/ab/full`, the PID taken from the parent directory's `ios.pid`, the driver taken from `build/ab/stage.gd`, and the backend check set to Metal. It verified the process, both source digests, the frame numbers, and the states; see `build/cancel/ab/report.txt`. The raw data exists only on the test machine.
 
 ## 452f8058: tile size comparison in one process on the OPPO
 
-The stress driver, the recomputation script, and the raw data exist only in the ignored `build/` directory on the test machine. This experiment cannot be rerun from the Git sources alone. The recomputation script also checks the C++ digest of the time, so it cannot be pointed at 693956e7. These frame rates are not measurements of that later revision.
+The original recomputation script and raw data exist only in the ignored `build/` directory on the test machine. The five-step driver is now tracked as `example/benchmark.gd`. The original report checks the C++ digest of the time, so it cannot be pointed at 693956e7. These frame rates are not measurements of that later revision.
 
 OPPO PID 28207. The jellyfish were kept at about 179 pixels on screen in a 1200-pixel-wide viewport, and the gauge and chart panels stayed at 512. The steps ran in the order 512, 192, 192, 512, at 360 frames each, and the last 300 frames were compared. The 16-bit animation state on every frame is identical across all four steps; the tile size changes only the render resolution.
 
@@ -155,7 +165,7 @@ Each cell shows average FPS and the 95th-percentile frame interval while ramping
 
 With 16 jellyfish, the three `open()` calls took 514, 515, and 164 ms on the OPPO and 78, 105, and 1.5 ms on the iPhone. Total preparation, including reading the files and creating the sprites, was 1197 ms on the OPPO and 186 ms on the iPhone. The first frame then needed another 470 ms and 5.2 ms to reach the draw callback, of which the first advance and submit accounted for 467 ms and 4.5 ms.
 
-The OPPO log shows a fallback from 4× MSAA. Nothing shows that this is the bottleneck. The recommendation is to create sessions ahead of time during a transition and show them only after the first draw has finished. The rendering device must not be used from a background thread.
+The OPPO log shows a fallback to depth/stencil with 4× MSAA. Nothing shows that this is the bottleneck. Create sessions ahead of time during a transition and show them only after the first draw has finished. The rendering device must not be used from a background thread.
 
 ### Steady state and recovery
 

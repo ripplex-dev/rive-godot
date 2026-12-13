@@ -1,0 +1,2 @@
+*.patch whitespace=-blank-at-eol,-space-before-tab
+android/gradlew.bat text eol=crlf

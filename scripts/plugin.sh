@@ -35,7 +35,7 @@ flags=(-std=c++17 -O3 -DNDEBUG -DTHREADS_ENABLED -DGDEXTENSION -DUNIX_ENABLED
   -DWITH_RIVE_TEXT -DWITH_RIVE_LAYOUT -DWITH_RIVE_AUDIO -DWITH_RIVE_SCRIPTING
   -DEXTERNAL_RIVE_AUDIO_ENGINE -DMA_NO_DEVICE_IO -DMA_NO_RESOURCE_MANAGER -DWITH_RIVE_SCRIPTING_LUAU
   -I$G/include -I$G/gen/include -I$G/gdextension -Ideps/runtime/include -Ideps/runtime/renderer/include -Ideps/runtime/renderer)
-if [[ ${RIVE_DIAGNOSTICS:-0} == 1 && ${RIVE_SAMPLE:-stage} == stage ]]; then
+if [[ ${RIVE_DIAGNOSTICS:-0} == 1 && ${RIVE_SAMPLE:-stage} != rating ]]; then
   flags+=("-DATLAS_SHA256=\"$(shasum -a 256 src/atlas.cpp | cut -d' ' -f1)\"")
 fi
 if [[ $1 == ios ]]; then

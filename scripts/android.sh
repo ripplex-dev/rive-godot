@@ -15,4 +15,5 @@ if [[ ${VALIDATE_VULKAN:-0} == 1 ]]; then
   # Godot's _cl_ format: little-endian argument count, byte length, UTF-8.
   printf '\001\000\000\000\020\000\000\000--gpu-validation' > build/assets/_cl_
 fi
-gradle -p android -Dorg.gradle.jvmargs=-Xmx4g assembleDebug "$@"
+grep 'gradle-wrapper.jar$' SHA256SUMS | shasum -a 256 -c -
+android/gradlew -p android -Dorg.gradle.jvmargs=-Xmx4g --max-workers=2 assembleDebug "$@"
