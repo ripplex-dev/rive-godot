@@ -27,5 +27,5 @@ dependencies {
     implementation("androidx.fragment:fragment:1.3.6")
     implementation("androidx.activity:activity:1.13.0")
     implementation("androidx.documentfile:documentfile:1.0.0")
-    implementation(files("../build/godot.aar"))
+    implementation(files("../build/atlas-v2/godot.aar"))
 }

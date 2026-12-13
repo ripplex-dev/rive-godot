@@ -45,7 +45,7 @@ func test_cancel() -> bool:
 	var touch := InputEventScreenTouch.new()
 	touch.position = point
 	touch.index = 2
-	for reason in ["hidden", "removed", "focus", "system", "reset"]:
+	for reason in ["hidden", "removed", "focus", "paused", "system", "reset"]:
 		touch.pressed = true
 		control._gui_input(touch)
 		match reason:
@@ -56,27 +56,56 @@ func test_cancel() -> bool:
 				remove_child(control)
 				add_child(control)
 			"focus": control.notification(NOTIFICATION_APPLICATION_FOCUS_OUT)
+			"paused": control.notification(NOTIFICATION_APPLICATION_PAUSED)
 			"system":
 				touch.canceled = true
 				control._gui_input(touch)
 				touch.canceled = false
 			"reset":
 				if not control.reset_actor(): return false
+		# A late long-press notification must not restart a canceled touch.
+		if reason == "hidden":
+			touch.long_press = true
+			control._gui_input(touch)
 		touch.pressed = false
 		control._gui_input(touch)
+		touch.long_press = false
 		if not ui.advance(0.016) or not ui.advance(0.016) or not clicks.is_empty():
 			print("UI unexpected click ", reason, clicks)
 			return false
 		for pressed in [true, false]:
 			touch.pressed = pressed
+			touch.long_press = not pressed and reason == "hidden"
 			control._gui_input(touch)
+		touch.long_press = false
 		if not ui.advance(0.016) or not ui.advance(0.016) or clicks != [1]:
 			print("UI failed click ", reason, clicks)
 			return false
 		clicks.clear()
+	# Route two overlapping contacts through Godot, not directly to _gui_input.
+	var right = preload("res://addons/rive/rive_control.gd").new()
+	right.position = Vector2(550, 0)
+	right.size = Vector2(384, 256)
+	add_child(right)
+	if not right.attach(ui, texture, 0): return false
+	for cancel_left in [true, false]:
+		for pressed in [true, false]:
+			for id in [2, 7]:
+				var contact := InputEventScreenTouch.new()
+				contact.index = id
+				contact.position = point if id == 2 else Vector2(614, 0) + point / 2
+				contact.pressed = pressed
+				contact.canceled = id == 2 and not pressed and cancel_left
+				get_viewport().push_input(contact, true)
+		if not ui.advance(0.016) or not ui.advance(0.016): return false
+		if clicks != ([0] if cancel_left else [0, 1]):
+			print("UI unexpected concurrent clicks ", cancel_left, clicks)
+			return false
+		clicks.clear()
+	right.free()
 	control.free()
 	ui.close()
-	print("UI canceled hidden removed focus system reset")
+	print("UI canceled hidden removed focus paused system reset; concurrent touches isolated")
 	return true
 
 func test_ui() -> bool:

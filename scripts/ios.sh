@@ -1,5 +1,6 @@
 #!/bin/bash
 set -euo pipefail
+[[ ${IOS_SIMULATOR:-0} == 0 ]] || { echo 'Godot 4.8 disables Metal on Simulator. Use scripts/plugin.sh ios for a link check only.' >&2; exit 1; }
 : "${PROFILE:?Development provisioning profile}" "${IDENTITY:?Apple Development identity}"
 grep 'ios.zip$' SHA256SUMS | shasum -a 256 -c -
 RIVE_DIAGNOSTICS=1 bash scripts/plugin.sh ios
@@ -10,7 +11,7 @@ mkdir -p "$fw" build/home
 unzip -qo deps/ios.zip '*.xcframework/ios-arm64/*.a' -d build/apple
 cp ios/Info.plist "$app/"
 cp build/ios/THIRD_PARTY_NOTICES.txt "$app/"
-cp example/addons/rive/riveatlas.dylib "$fw/riveatlas"
+cp build/ios/sample/riveatlas.dylib "$fw/riveatlas"
 plutil -create xml1 "$fw/Info.plist"
 for pair in CFBundleIdentifier:dev.riveatlas.sample.bridge CFBundleExecutable:riveatlas CFBundleName:riveatlas CFBundlePackageType:FMWK CFBundleVersion:1 CFBundleShortVersionString:1.0 MinimumOSVersion:18.0; do
   plutil -insert "${pair%:*}" -string "${pair#*:}" "$fw/Info.plist"

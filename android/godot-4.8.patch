@@ -1,18 +1,32 @@
 --- a/servers/rendering/rendering_device.h
 +++ b/servers/rendering/rendering_device.h
 @@ -1979,0 +1980 @@
-+	int32_t external_vulkan_submit(uint64_t p_queue, uint64_t p_command, uint64_t p_fence);
++	int32_t external_vulkan_submit(uint64_t p_queue, uint64_t p_command, uint64_t p_fence, RID p_atlas);
 --- a/servers/rendering/rendering_device.cpp
 +++ b/servers/rendering/rendering_device.cpp
-@@ -8985,0 +8986,10 @@
-+extern "C" __attribute__((visibility("default"))) int32_t rive_godot_vk_submit_v1(uint64_t p_queue, uint64_t p_command, uint64_t p_fence) {
+@@ -8985,0 +8986,24 @@
++extern "C" __attribute__((visibility("default"))) int32_t rive_godot_vk_submit_v2(uint64_t p_queue, uint64_t p_command, uint64_t p_fence, uint64_t p_atlas) {
 +	RenderingDevice *rd = RenderingDevice::get_singleton();
-+	return rd ? rd->external_vulkan_submit(p_queue, p_command, p_fence) : -1;
++	return rd ? rd->external_vulkan_submit(p_queue, p_command, p_fence, RID::from_uint64(p_atlas)) : -1;
 +}
 +
-+int32_t RenderingDevice::external_vulkan_submit(uint64_t p_queue, uint64_t p_command, uint64_t p_fence) {
++int32_t RenderingDevice::external_vulkan_submit(uint64_t p_queue, uint64_t p_command, uint64_t p_fence, RID p_atlas) {
 +	ERR_RENDER_THREAD_GUARD_V(-1);
-+	return driver->external_vulkan_submit(main_queue, p_queue, p_command, p_fence);
++	if (!p_command) {
++		return driver->external_vulkan_submit(main_queue, p_queue, p_command, p_fence);
++	}
++	Texture *texture = texture_owner.get_or_null(p_atlas);
++	ERR_FAIL_COND_V(!texture || !texture->draw_tracker || texture->owner.is_valid(), -1);
++	RDG::ResourceTracker *tracker = texture->draw_tracker;
++	ERR_FAIL_COND_V(tracker->usage != RDG::RESOURCE_USAGE_NONE && tracker->usage != RDG::RESOURCE_USAGE_TEXTURE_SAMPLE, -1);
++	int32_t result = driver->external_vulkan_submit(main_queue, p_queue, p_command, p_fence);
++	if (result == 0) {
++		// The external command ends in SHADER_READ_ONLY_OPTIMAL. A first
++		// transition from UNDEFINED would discard the frame Rive just drew.
++		tracker->usage = RDG::RESOURCE_USAGE_TEXTURE_SAMPLE;
++		tracker->usage_access = RDD::BARRIER_ACCESS_SHADER_READ_BIT;
++	}
++	return result;
 +}
 +
 --- a/servers/rendering/rendering_device_driver.h

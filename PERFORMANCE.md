@@ -1,12 +1,14 @@
 # Performance measurements
 
+Revision `a9be911a` was measured on both phones: Vulkan v2 on the OPPO and the tracked Metal texture on the iPhone 16.
+
 These are frame-rate, load-time, and memory measurements from a stress scene on the two test phones. The original notes date them 2026-12-13; the evidence files on the test machine are timestamped the morning of 2026-12-12 US Pacific time, which is 2026-12-13 in UTC+8. The [integration guide](GUIDE.md) covers building and the API, and [VALIDATION.md](VALIDATION.md) covers correctness.
 
 The headline result: on the OPPO, with 144 rotating tori, two Rive panels, and 16 jellyfish all playing, choosing a 192-pixel tile to match the size the jellyfish are displayed at reaches about 60 FPS. Large or close-up artwork should still get the tile size its on-screen sharpness needs.
 
 ## What to take from these numbers
 
-- **Size tiles to what is displayed.** On the OPPO, shrinking 16 jellyfish tiles from 512 to 192 pixels moved the scene from about 53 FPS to 60 FPS on the current code. The animation state was identical frame for frame; only the render resolution changed.
+- **Size tiles to what is displayed.** On the OPPO, shrinking 16 jellyfish tiles from 512 to 192 pixels moved the scene from about 53 FPS to 60 FPS on revision `fd64bbaa`. The animation state was identical frame for frame; only the render resolution changed.
 - **Preload during a transition.** On the OPPO, the first 512-pixel run took 1.23 seconds to prepare and another 1.50 seconds to draw its first frame. The subsequent 192-pixel runs took about 1.21 seconds to prepare and another 0.47 seconds to draw. Create and advance the atlas on the render thread before showing it.
 - **`reset_actor` replays from the start, at a cost.** It makes a toggle take effect in the same frame but interrupts the running transition and adds slow frames. Call it only when an animation must restart. Do not reset on ordinary hover.
 - **A boolean input is not a receipt.** Writing an input does not mean the animation has switched. See [below](#a-boolean-input-is-not-a-receipt-for-a-finished-transition).
@@ -17,14 +19,42 @@ Every run used the standalone sample. There were no background uploads in the st
 
 Frame intervals are the spacing between consecutive Godot `frame_post_draw` callbacks. They are not the rate at which frames reach the physical display. The project caps the frame rate at 60 FPS.
 
-Results are grouped by plugin revision, named by the first eight hex digits of the SHA-256 of `src/atlas.cpp`, newest first. Only the first section was measured on the current code. The plugin revisions differ between the two phones, so these tables are not a device comparison.
+Results are grouped by plugin revision, named by the first eight hex digits of the SHA-256 of `src/atlas.cpp`, newest first. Compare each phone with its own previous run.
 
 | Section | Revision | Device |
 |---|---|---|
-| [Patched template](#fd64bbaa-on-the-patched-template-oppo-vulkan) | fd64bbaa, current | OPPO |
+| [Tracked Metal texture](#a9be911a-on-the-iphone-16-metal) | a9be911a | iPhone 16 |
+| [Vulkan v2](#a9be911a-on-the-oppo-vulkan-v2) | a9be911a | OPPO |
+| [Patched template](#fd64bbaa-on-the-patched-template-oppo-vulkan) | fd64bbaa | OPPO |
 | [After review](#693956e7-iphone-16-metal) | 693956e7 | iPhone 16 |
 | [Interactive version](#452f8058-tile-size-comparison-in-one-process-on-the-oppo) | 452f8058 | OPPO |
 | [Boolean-only baseline](#5bb45bc8-boolean-only-baseline-on-both-phones) | 5bb45bc8 | both |
+
+## a9be911a on the iPhone 16: Metal
+
+PID 23544. The `b43440cb` driver, three Rive files and project settings matched the previous iPhone pack byte for byte. All 1,800 animation masks matched the earlier iPhone run. Each step measured the last 300 of 360 frames.
+
+| Tile size, in run order | Average FPS | P95 frame interval (ms) | Frames over 25 ms | End footprint (MiB) |
+|---|---:|---:|---:|---:|
+| 512 | 59.93 | 16.97 | 1 | 582.5 |
+| 192 | 60.08 | 16.83 | 0 | 568.2 |
+| 192 | 60.09 | 17.08 | 0 | 566.5 |
+| 512 | 60.09 | 16.85 | 0 | 582.7 |
+| 192, forced replay | 60.09 | 16.91 | 0 | 575.3 |
+
+Setup took 186–213 ms, followed by 5–18 ms to the first draw callback. The only interval above 25 ms was 30.59 ms in the first step. Both 512 steps ended about 15–19 MiB above the previous revision. These are snapshots with the scene still loaded, not measurements after release or a sustained thermal test. Local evidence: `build/atlas-v2/iphone-dec13/ab/full/`.
+
+## a9be911a on the OPPO: Vulkan v2
+
+PID 30509, validation layers off. The ordinary `stage.apk` was repackaged with the same `b43440cb` driver and two panel files as the previous run. The project settings, driver and three Rive files matched the previous APK byte for byte. Each step measured the last 300 of 360 frames. All 1,800 animation masks matched the previous run.
+
+| Tile size | Average FPS | P95 frame interval (ms) | Frames over 25 ms |
+|---|---:|---:|---:|
+| 512 | 53.40 / 53.36 | 19.71 / 19.66 | 0 / 0 |
+| 192 | 60.00 / 60.03 | 17.53 / 17.25 | 0 / 0 |
+| 192, forced replay | 60.01 | 17.41 | 9 |
+
+The first 512 step took 1.21 seconds to prepare and another 1.57 seconds for the first draw. The two ordinary 192 steps took 1.16–1.21 seconds to prepare and another 0.50–0.52 seconds to draw. Forced replay peaked at 30.19 ms. This short run does not measure sustained thermal performance. Local evidence: `build/atlas-v2/oppo-dec13/ab/`.
 
 ## fd64bbaa on the patched template: OPPO, Vulkan
 
@@ -44,7 +74,7 @@ Preparing the ordinary 192-pixel step took about 1.21 seconds both times, and th
 
 ### Reproducing the OPPO run
 
-`build/locked/ab` on the test machine keeps the APK, the script, screenshots, run logs, and CSV files. The run reuses `build/ab/stage.gd` and the assets listed under [Workload](#workload). In the `build/assets` of an ordinary acceptance package, `stage.gd` is replaced and the two panel files are added, then `gradle -p android assembleDebug --offline` builds the APK. After `PASS`, each result file is fetched with `adb -s $ANDROID_SERIAL exec-out run-as dev.riveatlas.sample cat files/ab/<file>`.
+`build/locked/ab` on the test machine keeps the APK, the script, screenshots, run logs, and CSV files. The run reuses `build/ab/stage.gd` and the assets listed under [Workload](#workload). In the `build/assets` of an ordinary acceptance package, `stage.gd` is replaced and the two panel files are added, then `gradle -p android assembleDebug --offline` builds the APK. After `PASS`, each result file is fetched with `adb -s "$ANDROID_SERIAL" exec-out run-as dev.riveatlas.sample cat files/ab/<file>`.
 
 ```bash
 sed 's@build/ab@build/locked/ab@g' build/ab/report.py | python3 -
@@ -73,7 +103,7 @@ The first four steps show the same state on every frame, but during continuous t
 While the local script `bash build/cancel/verify-ios.sh ab` was polling, the file transfer was interrupted. The original process carried on to `PASS`. The complete results were then fetched with:
 
 ```bash
-xcrun devicectl device copy from --device $IOS_UDID --domain-type appDataContainer --domain-identifier dev.riveatlas.sample --source Documents/ab --destination build/cancel/ab/full
+xcrun devicectl device copy from --device "$IOS_UDID" --domain-type appDataContainer --domain-identifier dev.riveatlas.sample --source Documents/ab --destination build/cancel/ab/full
 ```
 
 The recomputation uses `build/ab/report.py` with its base pointed at `build/cancel/ab/full`, the PID taken from the parent directory's `ios.pid`, the driver taken from `build/ab/stage.gd`, and the backend check set to Metal. It verified the process, both source digests, the frame numbers, and the states; see `build/cancel/ab/report.txt`. The driver and raw data exist only on the test machine.
@@ -103,7 +133,7 @@ Sustained thermal throttling was not tested. The interactive version was not run
 
 ### Reproducing these runs
 
-On the test machine, `python3 build/ab/report.py` and `python3 build/sized/report.py` recompute the results. The drivers, logs, CSV files, and screenshots are kept in those directories. Both collections stopped `logcat` after the device had written `PASS` and then fetched the data with `adb -s $ANDROID_SERIAL exec-out run-as dev.riveatlas.sample tar -C files/ab -cf -` (`files/stress` for the ramp). The older scripts described below check the old source digest and cannot be used on the interactive version.
+On the test machine, `python3 build/ab/report.py` and `python3 build/sized/report.py` recompute the results. The drivers, logs, CSV files, and screenshots are kept in those directories. Both collections stopped `logcat` after the device had written `PASS` and then fetched the data with `adb -s "$ANDROID_SERIAL" exec-out run-as dev.riveatlas.sample tar -C files/ab -cf -` (`files/stress` for the ramp). The older scripts described below check the old source digest and cannot be used on the interactive version.
 
 ## 5bb45bc8: boolean-only baseline on both phones
 
@@ -165,6 +195,6 @@ They were used for local verification only. The baseline stress driver is `build
 
 This probe predates the pointer API. At the time the acceptance build exposed only `set_bool`, and the jellyfish sample decided in Godot which region a touch landed in. A standalone probe in `build/ui/` instead mapped a Godot `InputEventScreenTouch` back to the matching sprite and artboard coordinates and sent `pointerDown` and `pointerUp`, without writing `On` by hand. The probe was never merged into `src/atlas.cpp`. For touch results on the current API, see [VALIDATION.md](VALIDATION.md).
 
-OPPO PID 20178, with the Runtime's `light_switch.riv` (SHA-256 `d1e4227b1c9817d07466bf52255d4aec22cf73654d0d875e48a7e2a0826a62c2`) as two instances in one atlas at scales 1 and 0.75. `adb -s $ANDROID_SERIAL shell input tap` tapped blank space, left, right, left, and right. Rive's internal `On` values read 11, 01, 00, 10, and 11 in turn. The full-screen screenshots after the blank tap and after returning to the start are byte-identical to the initial one. Logs and screenshots are in `build/ui/android/`.
+OPPO PID 20178, with the Runtime's `light_switch.riv` (SHA-256 `d1e4227b1c9817d07466bf52255d4aec22cf73654d0d875e48a7e2a0826a62c2`) as two instances in one atlas at scales 1 and 0.75. `adb -s "$ANDROID_SERIAL" shell input tap` tapped blank space, left, right, left, and right. Rive's internal `On` values read 11, 01, 00, 10, and 11 in turn. The full-screen screenshots after the blank tap and after returning to the start are byte-identical to the initial one. Logs and screenshots are in `build/ui/android/`.
 
 This verified only a single-point press and release on Android. It did not verify iOS touch, dragging, multi-touch, event delivery, data binding, or scripting. Both phones were returned to the acceptance build afterwards.

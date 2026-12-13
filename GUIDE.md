@@ -6,12 +6,12 @@
 
 | Requirement | Details |
 |---|---|
-| Platforms | ARM64 devices only: Android on Vulkan and iOS on Metal. There is no desktop, simulator, or editor build. |
+| Platforms | ARM64 devices only: Android on Vulkan and iOS on Metal. No desktop or editor support. The iOS Simulator target is a link check only. |
 | Engine | Godot 4.8-stable, Mobile renderer, `rendering/driver/threads/thread_model=1`. |
 | Android | **You must ship a patched Godot export template built from this repository.** The official template does not export the function the plugin submits GPU work through, and the plugin has no fallback. See [The Android template patch](#the-android-template-patch). |
 | iOS | The official 4.8 export template works unchanged. |
 | Build host | The scripts target macOS on Apple silicon and were tested nowhere else. |
-| Maturity | Validated on one Android phone and one iPhone. Not ready to ship: licensing and ABI questions are open. See [Before you ship](#before-you-ship). |
+| Maturity | Internal evaluation only. The tracked Metal path passed on one iPhone and Vulkan v2 passed on one OPPO, each with and without API validation. See [Before you ship](#before-you-ship). |
 
 Device results are in [VALIDATION.md](VALIDATION.md) and frame-rate and load-time measurements in [PERFORMANCE.md](PERFORMANCE.md). This page covers what you need to build, run, and integrate.
 
@@ -54,9 +54,17 @@ curl -fL "$unity/LICENSE" -o deps/unity.LICENSE
 base=$unity/package/Runtime/Libraries
 curl -fL "$base/Android/arm64/librive.so" -o deps/librive.so
 curl -fL "$base/iOS/rive.xcframework/ios-arm64/rive.device.a" -o deps/rive.device.a
+curl -fL "$base/iOS/rive.xcframework/ios-arm64_x86_64-simulator/rive.simulator.a" -o deps/rive.simulator.a
 curl -fL https://raw.githubusercontent.com/rive-app/rive-flutter/05f78c2a83f83378245e804bc5d0ec489f6f0fd4/example/assets/rating.riv -o deps/rating.riv
 shasum -a 256 -c SHA256SUMS
+bash scripts/notices.sh > /dev/null
 ```
+
+The last command downloads the pinned license texts to `deps/notices/`. Plugin builds fetch missing texts automatically and verify cached files even when offline. If a cached file fails verification, remove that file and rerun the command. Do not update a digest without reviewing the upstream change.
+
+### Simulator link check
+
+`IOS_SIMULATOR=1 bash scripts/plugin.sh ios` builds the ARM64 simulator plugin in `build/ios-sim/addons/rive/`. It needs no provisioning profile. This checks compilation and linking only. Godot 4.8 disables both Metal and Vulkan for Simulator in `platform/ios/detect.py`. The pinned simulator template also contains only x86_64 Godot objects despite its directory name. The sample cannot run there.
 
 ### 3. Build and run on your device
 
@@ -91,7 +99,7 @@ xcrun devicectl device process launch --device "$IOS_UDID" --terminate-existing 
 
 Five stars and the caption `Tap a star to rate`. Tapping a star animates it in Rive and changes the caption to `N / 5`. Each event is also printed to the log as a `RATING` line.
 
-On the Android test phone this was confirmed with `adb shell input tap`. On the iPhone it was confirmed only with touches injected inside Godot, on the previous plugin revision; finger taps on iOS are not yet verified. [VALIDATION.md](VALIDATION.md) has the details.
+On the OPPO and iPhone 16, a tester held star 1 while pressing star 5 with a second finger, released both, then tapped 2 and 4. Each rating fired once on both phones. See the [device results](VALIDATION.md#physical-two-finger-rating-on-both-phones).
 
 The build scripts never install or upload anything; the `adb` and `devicectl` commands above are the only steps that touch a device. Do not commit certificates, templates, third-party libraries, `.riv` files, or build output.
 
@@ -99,13 +107,13 @@ To run the [acceptance test](example/stage.gd), omit `RIVE_SAMPLE` from the buil
 
 ## Use it in your own project
 
-1. **Build the plugin.** Run `bash scripts/plugin.sh android` or `bash scripts/plugin.sh ios`. The Android build links against the patched template, so run `bash scripts/engine.sh` first. Output goes to `example/addons/rive/`: `libriveatlas.so` and `librive.so` for Android, `riveatlas.dylib` for iOS.
-2. **Copy the addon.** Copy the built `example/addons/rive/` to `res://addons/rive/` in your project.
+1. **Build the plugin.** Run `bash scripts/plugin.sh android` or `bash scripts/plugin.sh ios`. For Android, run `bash scripts/engine.sh` first to build the v2 template. The addon contains `libriveatlas.so` and `librive.so` for Android, `riveatlas.dylib` for iOS.
+2. **Copy the addon.** Copy `build/atlas-v2/addons/rive/` to `res://addons/rive/` in your project. Do not reuse old binaries under `example/`.
 3. **Match the rendering settings** in [example/project.godot](example/project.godot): `rendering/renderer/rendering_method="mobile"`, `rendering/rendering_device/driver.android="vulkan"`, `rendering/rendering_device/driver.ios="metal"`, and `rendering/driver/threads/thread_model=1`.
-4. **Android: replace the engine library.** `scripts/android.sh` writes `build/godot.aar`, which is the official AAR with its JNI libraries replaced by the patched `libgodot_android.so` and its `libc++_shared.so`. Use it in place of the official AAR, and put both plugin libraries in `lib/arm64-v8a`.
+4. **Android: replace the engine library.** `bash scripts/plugin.sh android` also writes `build/atlas-v2/godot.aar` using the same patched engine it linked against. Use it in place of the official AAR, and put both plugin libraries in `lib/arm64-v8a`. No sample build or sample assets are needed.
 5. **iOS: embed the plugin as a framework.** Wrap the dylib as a signed `Frameworks/riveatlas.framework/riveatlas`, as [scripts/ios.sh](scripts/ios.sh) does. This keeps its name from clashing with Godot's statically linked dependencies.
 
-`scripts/android.sh` and `scripts/ios.sh` rebuild the plugin into the same `example/addons/rive/` directory, and the default sample's build includes test hooks. Rerun `scripts/plugin.sh` before you copy the addon, and do not package both platforms at the same time.
+Sample builds write native libraries to `build/android/sample/` or `build/ios/sample/` and leave the standalone addon alone. Both sample packagers use `build/assets/`, so run them one at a time.
 
 Exporting from the Godot editor is untested. The samples are packaged by the scripts with an explicit extension list and a native host project. The `.gdextension` file lists libraries for `android.arm64` and `ios.arm64` only, so there is nothing for the editor or a desktop build to load.
 
@@ -141,7 +149,7 @@ func _exit_tree():
 - **Stay on the render thread.** Create, call, close, and drop the last reference to a `RiveAtlas` on Godot's render thread. With `thread_model=1` the main thread qualifies. Never hand the object to a background task.
 - **Advance once per frame.** Call `advance(seconds)` exactly once per frame for each atlas, and advance before the first frame is sampled.
 - **Treat the texture as read-only.** Sample it like any `Sprite2D` texture. Do not write to it or free its RID yourself.
-- **Never read the atlas back while it is open.** `get_image()` and `texture_get_data()` change the Vulkan image layout. The acceptance script reads the atlas only after its last draw and closes it immediately, without advancing or sampling it again.
+- **Never read the atlas back between draws.** `get_image()` and `texture_get_data()` change the Vulkan image layout. If the tracker remains in transfer mode, v2 rejects the next submission, `advance()` returns `false` and the session closes. The acceptance script reads the atlas only after its last draw and closes it immediately, without advancing or sampling it again.
 - **Release sprites, then close.** On exit, clear every sprite's reference to the texture, then call `close()`. The old texture cannot be used afterwards.
 - **Load only files you trust.** The `.riv` bytes go straight to the Rive runtime.
 
@@ -247,11 +255,15 @@ A custom host calls these directly:
 
 ## The Android template patch
 
-[android/godot-4.8.patch](android/godot-4.8.patch) adds one native entry point to Godot 4.8, `rive_godot_vk_submit_v1`. The engine checks that the caller is on the render thread and that the queue is its main queue. It then submits the command buffer while holding that queue's `submit_mutex`, or waits for the queue to go idle when both the command buffer and the fence are null. When Godot maps background uploads or presentation to the same Vulkan queue as Rive, all three operations use that queue's lock.
+[android/godot-4.8.patch](android/godot-4.8.patch) adds one native entry point to Godot 4.8, `rive_godot_vk_submit_v2`. The engine checks that the caller is on the render thread and that the queue is its main queue. It then submits the command buffer while holding that queue's `submit_mutex`, or waits for the queue to go idle when both the command buffer and the fence are null. When Godot maps background uploads or presentation to the same Vulkan queue as Rive, all three operations use that queue's lock.
 
-The official template has no such symbol, and the plugin will not fall back to submitting without the lock. Any other extension that calls Vulkan directly must follow the same queue synchronization rule on its own. The lock does nothing for image layouts or resource lifetimes.
+The lock alone cannot preserve frame one. Rive ends each submission with a barrier to `SHADER_READ_ONLY_OPTIMAL`. After successful submission, v2 marks the atlas RID as sampled in Godot's render graph. Otherwise Godot could transition from `UNDEFINED` and discard that first frame. The bridge rejects a tracked usage other than initial or sampled. Keep the template and plugin together: neither the stock template nor v1 exports the required symbol.
 
 [scripts/engine.sh](scripts/engine.sh) verifies the 4.8-stable source archive, builds with NDK 28.2.13676358 instead of upstream's default NDK 29, and produces the ARM64 `template_release` library with AccessKit and Swappy disabled. The patch also makes the engine request `VK_KHR_shader_float_controls` when the device offers it. The sample replaces only the JNI libraries in the official AAR and keeps its Java host. A product that depends on AccessKit or Swappy has to integrate them separately and retest.
+
+## Metal texture ownership
+
+Godot 4.8 defaults to untracked Metal heaps and inserts fences for work its graph can see. Rive submits outside that graph. The plugin therefore allocates a private texture with native hazard tracking on Godot's device and imports it via `texture_create_from_extension`. Godot retains the texture and declares imported resources to its encoders. Rive commits on Godot's queue, waits before reusing each of three slots, and drains its pending buffers on close. This requires no global synchronization setting or modified iOS template.
 
 ## Pinned inputs and toolchain
 
@@ -275,7 +287,7 @@ The recorded results were produced on macOS arm64 with Xcode 27.2 (27B52), Pytho
 
 The bindings use the Godot 4.5-stable single-precision API that ships with godot-cpp. After an Android build, run `python3 scripts/api.py`. It dumps the extension API from the official 4.8 editor with `--headless --dump-extension-api` and compares it with `build/android/gdextension/extension_api.json`, the file the build actually used.
 
-The check covers only what the bridge calls directly: 12 methods on `RenderingServer`, `RenderingDevice`, `RDTextureFormat`, and `Texture2DRD` (the original 11 plus `add_shareable_format`) and 14 enum values. Their hashes and values match. No other API has been checked, and the plugin still declares 4.8 as its minimum version.
+The check covers 13 methods on `RenderingServer`, `RenderingDevice`, `RDTextureFormat`, and `Texture2DRD`, including `texture_create_from_extension`, and 16 enum values. Their hashes and values match. The plugin declares 4.8 as its minimum version.
 
 ## What is not supported
 
@@ -293,6 +305,8 @@ Not tested at all: tearing down and recreating the native host, suspend and resu
 
 ## Before you ship
 
+Use the sample only for controlled internal tests. A successful build does not authorize distributing this plugin, the prebuilt runtime or the sample art. Keep application logic and simple UI in the host. Use an atlas only where independent Rive animation or interaction is needed, and stop drawing when the stage is inactive.
+
 ### Test hooks and build output
 
 `live_counts()`, `footprint_kib()`, `source_hash()`, and the Metal queue log line exist only in the acceptance sample's build. A standalone `scripts/plugin.sh` build and the rating sample do not contain them.
@@ -303,11 +317,23 @@ The plugin compiles against Rive Runtime headers and links the prebuilt library 
 
 Every build checks both markers, the library digests, the Runtime source checkout, and the presence of text, layout, Luau, and external-audio symbols on both platforms. `Artboard::audioEngine()` corresponds to `EXTERNAL_RIVE_AUDIO_ENGINE`, which affects `m_audioEngine`. `File::makeScriptingVM()` corresponds to `WITH_RIVE_SCRIPTING_LUAU`, which affects `m_scriptedInterpolatorsInitialized`. The remaining audio macros follow `premake5_v2.lua` from the same revision.
 
-Symbols cannot prove that every type layout, compile switch, and static inline definition matches. A final answer needs the upstream build manifest or a rebuild of the library from the same source.
+The bridge also checks four ARM64 allocation sizes against both pinned libraries at compile time. `ArtboardInstance` takes 1184 bytes, `StateMachineInstance` 352, and `ViewModelInstanceRuntime` and `RiveRenderer` 96 each. Recheck the allocation sites when updating either binary. Removing `EXTERNAL_RIVE_AUDIO_ENGINE` reduced the artboard to 1176 bytes and failed the iOS build as intended. Removing `WITH_RIVE_LAYOUT` left the sizes unchanged. These checks cannot prove field offsets, virtual method order or inline definitions. Full ABI verification still needs the upstream build manifest or a build from matching source.
+
+Two additional sizes were checked offline, outside the four assertions. In the device archive, `File::import` passes 704 to `operator new` (`file.o`, relocation `0x8c4`), and `RenderContextMetalImpl::MakeContext` passes 1344 (`render_context_metal_impl.o`, `0x40`). The Android allocation sites match. The four assertions alone miss changes in `WITH_RIVE_SCRIPTING_LUAU`, `DEBUG` and `RIVE_CANVAS` that affect these two types.
+
+### Android has two C++ runtime providers
+
+Unity's `librive.so` embeds an NDK r27 C++ runtime. The bridge uses NDK 28.2 headers and also links `libc++_shared.so`. Both libraries export all 32 of the bridge's imports from the shared runtime, including allocation, exception and mutex functions. `librive.so` appears first in `DT_NEEDED`, so it may satisfy those imports. Static inspection cannot establish which definitions a running process actually uses.
+
+[check-link.sh](scripts/check-link.sh) checks that relative order and pins the sorted set of imports shared with the template's libc++. The Unity library itself is pinned by digest. If either check fails, inspect the two symbol tables again before updating the pins. Passing does not establish ABI compatibility.
 
 ### Third-party notices are incomplete
 
-Both samples bundle `THIRD_PARTY_NOTICES.txt`, which contains the four top-level licenses below and Godot's `COPYRIGHT.txt`. For your own integration, take it from `build/android/` or `build/ios/`. It does not cover the full dependency closure. The prebuilt library visibly contains Luau, Yoga, SheenBidi, and miniaudio, for example, and their exact versions and notice requirements still have to be established.
+The iOS sample links MoltenVK. Check its license and bundled dependencies separately. Also verify the notices for Skia-derived Rive code and the Vulkan Memory Allocator version inside Unity's Android library. Godot's copyright file lists its own copy of the allocator, which does not establish coverage for Unity's copy.
+
+Both samples bundle `THIRD_PARTY_NOTICES.txt`. For your own integration, include the copy from `build/android/` or `build/ios/`. It contains the four top-level licenses below, Godot's `COPYRIGHT.txt`, the Independent JPEG Group acknowledgment and [12 pinned texts](scripts/notices.sha256) covering HarfBuzz, libhydrogen, JPEG, PNG, WebP, Luau and Lua, miniaudio, SheenBidi, Yoga and zlib.
+
+The references come from the Runtime dependency scripts. The iOS archive also records dependency paths for eight of these components. Its libpng path names the moving `libpng16` branch, and both binaries identify the library as `1.6.60.git`. The manifest pins the license text, not the exact libpng source that Unity compiled. Check the complete dependency inventory and any additional notices against upstream build records before distribution.
 
 The top-level licenses of [Godot](https://github.com/godotengine/godot/blob/4.8-stable/LICENSE.txt), [godot-cpp](https://github.com/godotengine/godot-cpp/blob/e83fd0904c13356ed1d4c3d09f8bb9132bdc6b77/LICENSE.md), [Rive Runtime](https://github.com/rive-app/rive-runtime/blob/d3a30b84d72cb40da768504f835a9514f287bc18/LICENSE), and [Rive Unity](https://github.com/rive-app/rive-unity/blob/536ec62f5ee977c4db36b164a5c74ddce23c762e/LICENSE) are all MIT. Before release you still have to keep the copyright and license texts, check which terms apply to distributing the Unity prebuilt library outside Unity, and review its embedded dependencies and the third-party notices of the Godot template.
 

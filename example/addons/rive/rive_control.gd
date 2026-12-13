@@ -79,8 +79,13 @@ func _draw():
 	if _texture and _texture.get_width() > 0:
 		draw_texture_rect_region(_texture, _rect(), _source)
 
+static func is_long_press_notification(event: InputEvent) -> bool:
+	# Android repeats the down for a long press and marks the eventual release too.
+	return event is InputEventScreenTouch and event.long_press and event.pressed and not event.canceled
+
 func _gui_input(event: InputEvent):
 	if not _atlas or event.device == InputEvent.DEVICE_ID_EMULATION: return
+	if is_long_press_notification(event): return
 	if event is InputEventKey:
 		var key: int = KEYS.get(event.keycode, event.keycode)
 		if key >= KEY_F1 and key <= KEY_F25: key = 290 + key - KEY_F1

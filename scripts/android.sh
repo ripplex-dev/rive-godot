@@ -2,17 +2,11 @@
 set -euo pipefail
 export ANDROID_HOME=${ANDROID_HOME:-$HOME/Library/Android/sdk}
 export JAVA_HOME=${JAVA_HOME:-/Applications/Android Studio.app/Contents/jbr/Contents/Home}
-grep 'aar$' SHA256SUMS | shasum -a 256 -c -
 RIVE_DIAGNOSTICS=1 bash scripts/plugin.sh android
 bash scripts/assets.sh
 cp build/android/THIRD_PARTY_NOTICES.txt build/assets/
-cp deps/godot-lib.4.8.stable.template_release.aar build/godot.aar
-zip -qd build/godot.aar 'jni/*'
-mkdir -p build/jni/arm64-v8a
-cp build/godot-4.8-stable/platform/android/java/lib/libs/release/arm64-v8a/{libgodot_android,libc++_shared}.so build/jni/arm64-v8a/
-(cd build && zip -q godot.aar jni/arm64-v8a/{libgodot_android,libc++_shared}.so)
 mkdir -p build/libs/arm64-v8a
-cp example/addons/rive/{librive,libriveatlas}.so build/libs/arm64-v8a/
+cp build/android/sample/{librive,libriveatlas}.so build/libs/arm64-v8a/
 layer=libVkLayer_khronos_validation.so
 rm -f "build/libs/arm64-v8a/$layer" build/assets/_cl_
 if [[ ${VALIDATE_VULKAN:-0} == 1 ]]; then

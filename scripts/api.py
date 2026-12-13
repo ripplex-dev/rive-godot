@@ -7,7 +7,7 @@ import subprocess
 
 methods = {
     'RenderingServer': 'get_rendering_device is_on_render_thread get_current_rendering_driver_name',
-    'RenderingDevice': 'texture_create free_rid get_driver_resource',
+    'RenderingDevice': 'texture_create texture_create_from_extension free_rid get_driver_resource',
     'Texture2DRD': 'set_texture_rd_rid',
     'RDTextureFormat': 'set_format set_width set_height set_usage_bits add_shareable_format',
 }

@@ -30,7 +30,8 @@ using Target = rive::gpu::RenderTargetMetal;
 #include <rive/renderer/vulkan/render_target_vulkan.hpp>
 using Target = rive::gpu::RenderTargetVulkanImpl;
 // Supplied by the patched Android template. Never submit outside Godot's queue lock.
-extern "C" int32_t rive_godot_vk_submit_v1(uint64_t queue, uint64_t command, uint64_t fence);
+extern "C" int32_t rive_godot_vk_submit_v2(uint64_t queue, uint64_t command, uint64_t fence,
+                                           uint64_t atlas);
 #endif
 
 using namespace godot;
@@ -38,6 +39,13 @@ using namespace rive::gpu;
 using RD = RenderingDevice;
 
 namespace {
+// ARM64 allocation sizes observed in both pinned Unity binaries. A feature
+// macro can change object layout without changing the exported method names.
+static_assert(sizeof(rive::ArtboardInstance) == 1184);
+static_assert(sizeof(rive::StateMachineInstance) == 352);
+static_assert(sizeof(rive::ViewModelInstanceRuntime) == 96);
+static_assert(sizeof(rive::RiveRenderer) == 96);
+
 #ifdef ATLAS_SHA256
 Vector2i live; // Render thread only: sessions and owned contexts.
 #endif
@@ -108,7 +116,7 @@ struct Session {
       [cmd waitUntilCompleted];
 #else
     if (pool) {
-      if (serial && rive_godot_vk_submit_v1(uint64_t(queue), 0, 0))
+      if (serial && rive_godot_vk_submit_v2(uint64_t(queue), 0, 0, 0))
         ERR_PRINT("RiveAtlas: Vulkan queue wait failed during close");
       for (auto f : fences)
         if (f)
@@ -138,6 +146,34 @@ struct Session {
     if (!rd)
       return false;
     auto driver = RenderingServer::get_singleton()->get_current_rendering_driver_name();
+    auto get = [&](RD::DriverResource r, RID id = RID()) {
+      return rd->get_driver_resource(r, id, 0);
+    };
+#ifdef RIVE_METAL
+    if (driver != "metal")
+      return false;
+    queue = (__bridge id<MTLCommandQueue>)(void *)get(RD::DRIVER_RESOURCE_COMMAND_QUEUE);
+    if (!queue)
+      return false;
+    // Godot 4.8's default Metal heaps are untracked. Its render graph cannot
+    // insert fences for Rive's external encoder, so import a tracked texture.
+    auto desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                                                                  width:width
+                                                                 height:height
+                                                              mipmapped:NO];
+    desc.storageMode = MTLStorageModePrivate;
+    desc.hazardTrackingMode = MTLHazardTrackingModeTracked;
+    desc.usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget | MTLTextureUsagePixelFormatView;
+    auto t = [queue.device newTextureWithDescriptor:desc];
+    if (!t || t.hazardTrackingMode != MTLHazardTrackingModeTracked)
+      return false;
+    rid = rd->texture_create_from_extension(
+        RD::TEXTURE_TYPE_2D, RD::DATA_FORMAT_R8G8B8A8_UNORM, RD::TEXTURE_SAMPLES_1,
+        RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT,
+        uint64_t((__bridge void *)t), width, height, 1, 1);
+#else
+    if (driver != "vulkan")
+      return false;
     Ref<RDTextureFormat> fmt;
     Ref<RDTextureView> view;
     fmt.instantiate();
@@ -152,18 +188,10 @@ struct Session {
                         RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT |
                         RD::TEXTURE_USAGE_INPUT_ATTACHMENT_BIT);
     rid = rd->texture_create(fmt, view);
+#endif
     if (!rid.is_valid())
       return false;
-    auto get = [&](RD::DriverResource r, RID id = RID()) {
-      return rd->get_driver_resource(r, id, 0);
-    };
 #ifdef RIVE_METAL
-    if (driver != "metal")
-      return false;
-    queue = (__bridge id<MTLCommandQueue>)(void *)get(RD::DRIVER_RESOURCE_COMMAND_QUEUE);
-    auto t = (__bridge id<MTLTexture>)(void *)get(RD::DRIVER_RESOURCE_TEXTURE, rid);
-    if (!queue || !t || t.device != queue.device)
-      return false;
 #ifdef ATLAS_SHA256
     static dispatch_once_t once;
     dispatch_once(&once, ^{
@@ -182,8 +210,6 @@ struct Session {
       return false;
     target->setTargetTexture(t);
 #else
-    if (driver != "vulkan")
-      return false;
     auto instance = (VkInstance)get(RD::DRIVER_RESOURCE_TOPMOST_OBJECT);
     auto gpu = (VkPhysicalDevice)get(RD::DRIVER_RESOURCE_PHYSICAL_DEVICE);
     device = (VkDevice)get(RD::DRIVER_RESOURCE_LOGICAL_DEVICE);
@@ -300,12 +326,13 @@ struct Session {
     flush.externalCommandBuffer = cmd;
     ctx->flush(flush);
     target->accessTargetImage(cmd,
-                              {VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT,
+                              {VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                               VK_ACCESS_SHADER_READ_BIT,
                                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
                               vkutil::ImageAccessAction::preserveContents);
     if (vkEndCommandBuffer(cmd))
       return false;
-    if (rive_godot_vk_submit_v1(uint64_t(queue), uint64_t(cmd), uint64_t(fences[slot])))
+    if (rive_godot_vk_submit_v2(uint64_t(queue), uint64_t(cmd), uint64_t(fences[slot]), rid.get_id()))
       return false;
 #endif
     return true;

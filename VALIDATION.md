@@ -2,22 +2,24 @@
 
 This file records what was run on real devices, what passed, and what was never tested. See the [integration guide](GUIDE.md) for build instructions and [PERFORMANCE.md](PERFORMANCE.md) for frame rates and load times.
 
-Every result comes from the standalone sample `dev.riveatlas.sample` on two phones. No Godot editor was installed on a device, no production app was touched, and nothing was published.
+Device results come from the standalone sample `dev.riveatlas.sample` on two phones. No Godot editor was installed on a device, no production app was touched, and nothing was published.
 
-| Device | OS | GPU and API | ID used in commands |
+| Device | OS | GPU and API | Device variable |
 |---|---|---|---|
-| OPPO PGAM10 | Android 14 | Adreno 644, Vulkan 1.1.128 | serial `$ANDROID_SERIAL` |
-| iPhone 16 | iOS 27.2.1 | Metal | UDID `$IOS_UDID` |
+| OPPO PGAM10 | Android 14 | Adreno 644, Vulkan 1.1.128 | `ANDROID_SERIAL` |
+| iPhone 16 | iOS 27.2.1 | Metal | `IOS_UDID` |
 
 ## How to read this record
 
-A revision is named by the first eight hex digits of the SHA-256 of `src/atlas.cpp`. The checked-in code is revision **fd64bbaa**, and only that section describes the current code. The sections after it are history. They used an older template or older compiler flags, and the current scripts cannot verify those old logs directly.
+A revision is named by the first eight hex digits of the SHA-256 of `src/atlas.cpp`. The latest completed runs on both devices used **a9be911a**. Use the matching C++ and `stage.gd` revisions when verifying historical reports.
 
 Each run is identified by its process ID and by an evidence directory under the local `build/` tree. That tree is ignored by Git, so the raw logs, screenshots, and signed packages exist only on the machine that produced them.
 
 | Revision | Android (OPPO) | iOS (iPhone 16) |
 |---|---|---|
-| **fd64bbaa**, current | 50 rounds pass on the patched template with Vulkan validation layers and concurrent uploads. The rating sample returns the tapped ratings. No 50-round run of the final package without the layers. | 50 rounds pass with and without Metal API Validation. The validation run used the previous `stage.gd`. The new rating package was not touch-tested. |
+| **a9be911a** | Vulkan v2 passed 50 rounds each with and without validation, including concurrent uploads. | 50 rounds each with and without Metal API Validation, including synthetic concurrent input. |
+| 4e84ec3c | APK built and signature verified. OPPO disconnected. | Signed sample installed. Device locked before launch. |
+| fd64bbaa | 50 rounds pass on the patched template with Vulkan validation layers and concurrent uploads. The rating sample returns the tapped ratings. No 50-round run of the final package without the layers. | 50 rounds pass with and without Metal API Validation. The validation run used the previous `stage.gd`. The new rating package was not touch-tested. |
 | 693956e7 | 50 rounds pass with and without validation layers. Gesture cancellation verified. Rating taps verified. | 50 rounds pass in three launches. Rating verified with synthetic touches only. |
 | 452f8058 | Interactive API probes and 50 rounds pass with and without validation layers. Rating verified with `adb` taps. | Built and signature-checked only. The phone was locked. |
 | 5bb45bc8 | Boolean-only version on the official template. 50 rounds pass in four launches. | 50 rounds pass in three launches. |
@@ -30,7 +32,8 @@ The default sample, [example/stage.gd](example/stage.gd), is the acceptance test
 
 **Interactive API checks**, once per launch:
 
-- `click_event.riv`, two instances opened by artboard and state machine name. A press, a cancel, and a late release produce no event. Through the control, a press is then interrupted five ways: hiding the control, removing it from the tree, an application focus-out notification, the system cancel flag, and `control.reset_actor()`. Each time the late release is rejected, and a normal tap afterwards fires exactly once on the second instance.
+- `click_event.riv`, two instances opened by artboard and state machine name. A press, a cancel, and a late release produce no event. The control must cancel on hide, removal, focus loss, pause, system cancellation and `control.reset_actor()`. Each time the late release is rejected, and a normal tap afterwards fires exactly once on the second instance.
+- Two overlapping synthetic touches go through `Viewport.push_input()` to differently sized controls. Cancelling the left contact must leave one click on the right. Reusing both IDs without cancellation must yield one click on each instance.
 - `rating.riv`, two 256-pixel instances opened by name. Opening a missing artboard and a tile size of 63 are rejected. One instance has its `rating` input set to 2; the other has its fourth star pressed and released. The events received must be exactly `[0, Star, 2]` and `[1, Star, 4]`.
 - `light_switch.riv`, two instances. Both switches are turned off, only the second is reset, and the inputs read off and on.
 - `drag_event.riv`, two instances. Writing the view model property `isClicked` on the first leaves the second unchanged, and a missing path is rejected. The second instance then receives a press, two moves, and a cancel.
@@ -53,6 +56,7 @@ Limits of this test:
 - A difference between two points is not a peak, a long-term trend, or proof of zero leaks.
 - The script never releases an object on a background thread on purpose. That error branch leaks by design.
 - Loss of focus and system cancel are synthetic events. A real OS interruption was not tested.
+- Concurrent uploads were not compared with the old unlocked submit path. A passing stress run cannot establish that the test would detect a missing lock.
 
 ### What the offline checks add
 
@@ -64,7 +68,72 @@ Limits of this test:
 
 Negative tests confirmed that the checks reject a wrong PID, an empty atlas, non-transparent margins, swapped left and right sprites, and frame 15 passed off as frame 39.
 
-## fd64bbaa: shared Vulkan submit lock and ABI build flags (current)
+## a9be911a: tracked Metal texture and Vulkan v2
+
+Local evidence: `build/atlas-v2/`. These are SHA-256 digests, not commit IDs.
+
+```text
+a9be911a47ab0950f178ab13ff44931fe28996f9a0e4c99ae33500758f3fbeac  src/atlas.cpp
+7b8ac10e9a60d899328d0e2a10a08887195bef67e8f94ad90a03caaf3ca5565b  example/stage.gd
+efcd51123767ab44efc75c4f0d787ce39429a5b585d16e00ac54a9dd2c03468f  example/rating.gd
+1e7e0bf30dde01696b93bdfb1877f518ee74dc03584369b33db312e44a61f915  android/godot-4.8.patch
+381204531a4127f892962e641258ebbfb74b4f2ab03799efee5ba2d52029aeaf  godot.aar
+76bf878b7b1a7d8b0ed24138ede6667525f73f430d3f714bb40cc0991c10e3db  stage.apk
+4973b2e1ec38379de3a02042481f358965e332609583bf356c5b0827cac29aa2  vvl.apk
+983743eb762fb28ffee244e23bc2d79ceebde4e938e716baab8351f91f181abf  rating.apk
+38a4ec10c764f983a9e6c6f6a326c691040f82c7d4721560b8c7ffd27dfa3dfe  stage/Atlas.app/Atlas.pck
+```
+
+| iPhone evidence | PID | Round 5 → 50 footprint (KiB) | Checks |
+|---|---:|---:|---|
+| `ios1/` | 22575 | 400050 → 387586 | Report and pixels passed |
+| `metal/` | 22588 | 399938 → 413970 | Report and pixels passed, `MTLDebugCommandQueue` confirmed |
+
+Both runs passed the cancellation and two-control overlap checks. The raw atlas and frames 15, 39, 63 and 91 matched byte for byte. Frame 0 differed but all three actors were visible in both captures. The validation log contains 50 expected invalid-file messages and one unresolved `NSMapGet` null-table warning. No Metal validation error appeared. The validation process was terminated after capture for a relaunch. One earlier relaunch failed to return a PID; the last ordinary launch was not collected. No second ordinary pass, sustained performance result or physical multi-touch claim follows from these runs.
+
+Offline replay from the repository root with Pillow installed:
+
+```bash
+for run in ios1:22575 metal:22588; do
+  dir=build/atlas-v2/${run%:*}
+  python3 scripts/report.py ios "$dir" "${run#*:}"
+  python3 scripts/pixels.py "$dir"
+done
+```
+
+The Android engine exports `rive_godot_vk_submit_v2`. The standalone plugin and all three APK bridges import it. The AAR has only `libgodot_android.so` and `libc++_shared.so` under `jni/arm64-v8a/`. All three APKs passed `apksigner verify` and `zipalign -c -P 16 4`. Only `vvl.apk` bundles the validation layer. Both iOS packages passed deep signature checks. Only acceptance builds contain the three diagnostic methods. The iOS Simulator plugin linked, but the [Godot simulator limitation](GUIDE.md#simulator-link-check) prevented running the sample.
+
+| OPPO evidence | PID | Native Heap, rounds 5 → 50 (KiB) | Graphics (KiB) |
+|---|---:|---:|---:|
+| `oppo-dec13/regular/` (`stage.apk`) | 27721 | 146884 → 144744 | 15308 → 15308 |
+| `oppo-dec13/vvl/` (`vvl.apk`) | 28752 | 217256 → 214112 | 15308 → 15308 |
+
+Both runs passed 50 rounds and reopened the interactive stage. All six PNGs matched byte for byte across runs. The ordinary run's pixel check was replayed with Pillow 13.0.0 because the system Python lacked Pillow. The validation log confirmed Khronos Core Checks and Thread Safety with no Vulkan validation errors. The private settings file was removed and the ordinary APK restored. These runs did not measure sustained frame rates or physical multi-touch.
+
+`python3 scripts/touches.py FILE PID` checks a saved `rating.txt` against the packaged script digest and process. It expects star 1 held until its event, then star 5 pressed while 1 is held, both released after the second event, then separate presses and releases on 2 and 4. A synthetic trace passed and seven malformed traces failed. This is a parser check, not evidence of real fingers or simultaneous hits on one Rive control.
+
+### Android long-press regression (same native library)
+
+On the OPPO, holding the first star for 1.45 seconds with `adb shell input swipe` at a fixed point produced two presses for contact 0. Godot marked the second press and the release with `long_press`. A probe at the Rive call site observed two downs before the fix and one down plus one release afterwards. A subsequent tap on star 4 still worked. The rating sample records contact transitions, not the extra gesture notification. The strict two-finger checker is unchanged. This single-contact probe does not verify a physical two-finger run.
+
+The stage now sends a late long press after hiding and restoring the control, then checks that a fresh press with a long-press release clicks once. The old control emitted an unexpected click after hiding. With `rive_control.gd` `44716518` and `stage.gd` `a2440200`, the ordinary run passed 50 rounds (PID 3074, `oppo-dec13/hold/regression/`). Use the original `7b8ac10e` stage for the earlier reports above.
+
+### Physical two-finger rating on both phones
+
+On the OPPO and iPhone 16, the operator held star 1 and pressed star 5 with a second finger on the same control, released both, then tapped 2 and 4 separately. The unchanged checker passed on both with `(rating, active contacts)` of `(1, 1), (5, 2), (2, 1), (4, 1)`. Each rating fired once and no contacts remained down. The first two rating events were 2.766 seconds apart on the OPPO. The iPhone trace records order only.
+
+Both used `rating.gd` `d19d644d` and `rive_control.gd` `44716518`. Local evidence:
+
+- OPPO: `oppo-dec13/hold/rating-5688.nArf56`, PID 5688, `final.apk` SHA-256 `4c0510d5ccb8acbc751256676136fede2cc5c640960b101f25d32c430d7006e7`.
+- iPhone 16: `iphone-dec13/rating/trace-1797150756.txt`, PID 23552, `Atlas.pck` SHA-256 `fcb5baacbd37c1e1bd82317c73e9af380aef50b601dc722087ecf93cf19850e9`.
+
+## 4e84ec3c: build isolation and concurrent touch regression
+
+`src/atlas.cpp` adds compile-time size checks only. The new `stage.gd` digest starts with `7b8ac10e`. Local build logs are in `build/abi/`. Both standalone builds and both acceptance builds passed. The standalone library hashes stayed unchanged after packaging the samples. Only the acceptance libraries contained the diagnostic method names. The AAR contained exactly the two ARM64 JNI libraries from the patched engine build. `apksigner verify`, `zipalign -c -P 16 4` and `codesign --verify --deep --strict` passed. Both packages contained the same notices, including all 12 additional files.
+
+The headless routing probe used a stand-in for the native atlas. Its script and log were not retained. Use the later `a9be911a` two-control test for reproducible evidence of synthetic input routing. Neither test covers two fingers on a single control.
+
+## fd64bbaa: shared Vulkan submit lock and ABI build flags
 
 Local evidence is in `build/locked/`.
 
@@ -98,7 +167,7 @@ The final package was not run for 50 rounds without the validation layers. Perfo
 
 ### Android: the rating sample returns each tapped rating once
 
-The rating package without diagnostics, PID 10136, evidence `stars/`, on a 2400×1080 landscape screen, driven with `adb -s $ANDROID_SERIAL shell input tap X 530`.
+The rating package without diagnostics, PID 10136, evidence `stars/`, on a 2400×1080 landscape screen, driven with `adb -s "$ANDROID_SERIAL" shell input tap X 530`.
 
 Taps on a blank area and at the left-edge coordinates estimated by centering on the full screen (898, 1502, 1049, 1351) triggered nothing. Taps on the star centers measured from a real screenshot (952, 1556, 1103, 1405) each returned exactly one `Star` event, with ratings 1, 5, 2, and 4. The initial, blank, and four rated screenshots are identical to those in `build/cancel/official`.
 
@@ -157,7 +226,7 @@ The default package `build/Atlas.app` passed 50 rounds in each of three launches
 
 The six images from the two ordinary runs are byte-identical. In the validation run, about 4.51% of the pixels in the first image differ, by at most 2/255 per channel; the other five images are the same. The validation log shows no Metal API error.
 
-The local script `bash build/cancel/run-ios.sh` starts from the already launched validation process and runs `bash scripts/check.sh ios $IOS_UDID build/cancel/iosN` for N = 1, 2, 3. Each directory keeps the report, console log, PNG files, and check log.
+The local script `bash build/cancel/run-ios.sh` starts from the already launched validation process and runs `bash scripts/check.sh ios "$IOS_UDID" build/cancel/iosN` for N = 1, 2, 3. Each directory keeps the report, console log, PNG files, and check log.
 
 ### iOS: the rating sample was verified with synthetic touches only
 
@@ -334,9 +403,9 @@ Never tested on any revision:
 - Device loss
 - Long-term memory trends
 - Other GPUs, desktop, and simulators
-- Finger taps through the iOS input system
+- Simultaneous dragging with two fingers
 - A real OS interruption of a gesture
 
-Listed as unverified at 452f8058, with no later run in this record that covers them: real concurrent multi-touch, the mouse, a hardware keyboard, text editing, and enum bindings.
+Neither phone has coverage here for the mouse, a hardware keyboard, text editing, or enum bindings.
 
 A RID being unregistered does not prove that the process leaks nothing. Performance is covered in [PERFORMANCE.md](PERFORMANCE.md), and the licensing and ABI questions in the [integration guide](GUIDE.md#before-you-ship).
