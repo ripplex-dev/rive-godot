@@ -2,9 +2,23 @@
 
 Revision `a9be911a` was measured on both phones: Vulkan v2 on the OPPO and the tracked Metal texture on the iPhone 16.
 
-These are frame-rate, load-time, and memory measurements from a stress scene on the two test phones. The latest OPPO run used `2dd1a529`. The [integration guide](GUIDE.md) covers building and the API, and [VALIDATION.md](VALIDATION.md) covers correctness.
+These are frame-rate, load-time, and memory measurements from a stress scene on the two test phones. The latest OPPO run used `583ffe4f`. The [integration guide](GUIDE.md) covers building and the API, and [VALIDATION.md](VALIDATION.md) covers correctness.
 
 The headline result: on the OPPO, with 144 rotating tori, two Rive panels, and 16 jellyfish all playing, choosing a 192-pixel tile to match the size the jellyfish are displayed at reaches about 60 FPS. Large or close-up artwork should still get the tile size its on-screen sharpness needs.
+
+## Holding the file removed repeat imports on OPPO
+
+Revision `583ffe4f`, benchmark `8820148a`, PGAM10 PID 10834, no validation layer, `build/parity/ab`. After the five stress steps, the driver opened one 512 px `data_viz_demo` panel 24 times in the same process. It kept bytes in memory for every case. Each group had four visits, ordered release / file / pool / pool / file / release. The test asserts one import per unretained visit and zero on retained visits, and no live sessions or contexts between groups.
+
+| Policy | Preload per group | First visit after preload | Repeat open | Repeat through post-draw | Close |
+|---|---:|---:|---:|---:|---:|
+| Release all | 0 ms | 454 ms | 209.4 ms | 452.4 ms | 22.2 ms |
+| Hold file | 215 ms | 245 ms | 3.2 ms | 14.9 ms | 14.2 ms |
+| Hold file and one pooled surface | 227 ms | 243 ms | 5.0 ms | 16.2 ms | 14.2 ms |
+
+First visit and repeat through post-draw both include open and end at Godot's `frame_post_draw`, not display scanout. Preload and first visit are medians of two observations each. Repeat columns and close use six observations each (visits 2–4). The file removes repeat work; it does not eliminate the first draw. Prepare both the file and a first render before a time-critical transition. Leave pooling off unless the target workload benefits. These numbers do not measure process launch, disk reads, peak memory or iOS.
+
+The preceding 144-torus, 18-actor workload ran at 59.99, 59.97, 59.98, 60.03 and 59.57 FPS. The first step still took 1,271 ms to set up and 1,796 ms for the first frame interval. The first four state traces matched; forced replay in step five had 10 intervals above 25 ms. These five steps intentionally release every file to preserve the historical comparison.
 
 ## What to take from these numbers
 

@@ -159,15 +159,43 @@ func _exit_tree():
 
 Actor indices start at 0. Methods that take an actor index require an open session, a valid index, and a call from the render thread.
 
+### Share a file across sessions
+
+Acquire and release `RiveFile`, `RiveAtlas` and `RiveModel` on the render thread. Keep a strong reference in the host across a gap between screens. There is no background import or automatic retention budget.
+
+```gdscript
+var file := RiveFile.acquire(bytes, "panel:v3", assets)
+if not file: return
+var next := RiveAtlas.new()
+var output := next.open_file(file, 1)
+if not output or not next.advance(0):
+    next.close()
+    return
+# Present output. On exit clear the view's texture first, then:
+next.close()
+file = null
+```
+
+`acquire(bytes, cache_id := "", assets := {})` shares the import, its factory and one three-slot submission ring. Each session has independent actors and a separate target. A nonempty ID identifies **both** the file and every external asset version. A live hit ignores new data. Use a new ID for any change or omit the ID to bypass lookup. The lookup holds no strong reference. Keep the returned handle directly to avoid reading bytes again.
+
+Supply image, font and audio bytes as a dictionary of `PackedByteArray` values keyed by numeric asset ID or Rive unique filename, in that order. An absent entry falls back to embedded data. Missing external media or an explicit override that fails decoding rejects the import. Resolve downloads before calling `acquire`. The plugin copies external bytes and does not own the caller's dictionary.
+
 ### Session
 
 | Method | Behavior |
 |---|---|
 | `open(bytes, count, artboard := "", state_machine := "", background := false, tile_size := 512) -> Texture2DRD` | Creates `count` instances (1 to 16) of the same artboard. Empty names select the default artboard and its first state machine. Returns `null` on failure. Call `close()` before opening again on the same object. |
 | `region(index) -> Rect2` | The tile's rectangle in the atlas, for `Sprite2D.region_rect`. |
-| `advance(seconds) -> bool` | Advances every state machine and renders all tiles in one flush. Accepts 0 to 1 second. If GPU submission fails, it closes the session and returns `false`. |
+| `open_file(file, count, ...)` | Same options as `open`, using an existing `RiveFile`. `open(bytes, ...)` still makes a private import. |
+| `advance(seconds, render := true) -> bool` | Advances all actors by 0 to 1 second. If requested, renders the entire atlas when dirty. A failed submission closes that session. Reacquire the file and recreate affected sessions after failure. |
 | `reset_actor(index) -> bool` | Rebuilds one instance in its tile and keeps the file, the texture, and the other actors. |
-| `close()` | Waits for submitted work, then frees the actors, file, render target, context, and RD texture. Safe to call more than once. |
+| `close()` | Drains work, invalidates the wrapper, returns or frees the target and drops the session's file reference. Other owners keep the file alive. Safe to repeat. |
+
+Use either manual `advance` or one [orchestrator](example/addons/rive/rive_orchestrator.gd) node. `track(atlas, views)` weakly registers one atlas with its CanvasItem or Node3D views. Hidden views keep simulation and signals running. An empty array requests offscreen rendering. It calls `advance(delta, false)` before `render_pending()` on visible targets. `untrack(atlas)` before closing; handle `failed(atlas)`. Visibility means tree visibility, not camera occlusion. `set_always_draw(true)` bypasses change detection. `draw_count()` counts successful session draws, excluding pool clears.
+
+`open_tiles(file, sizes, artboard := "", state_machine := "", background := false, single_padding := 0)` accepts 1–16 integral rectangles in a `PackedVector2Array`, each dimension 64–512. One tile uses 0–8 pixels padding; multiple tiles use 2 and pack taller tiles first. `repack(sizes)` preserves surviving indices, resets single padding to zero and emits `repacked(texture)` on success. Refresh sprite textures and regions and draw before sampling. Controls update automatically. `set_layout(index, fit, alignment := Vector2.ZERO, scale := 1)` uses 0–7 for fill, contain, cover, fit width, fit height, none, scale down and layout. Alignment axes range from −1 to 1. Layout scale ranges from 0.01 to 100. Drawing and pointer conversion share a transform.
+
+`file.configure_pool(capacity, fixed := false)` keeps up to 0–16 idle surfaces (default 0). Fixed mode caps simultaneous leases and requires positive capacity. Repacking can briefly allocate a replacement before releasing the old surface. `pool_counts()` returns (leased, idle). The pool reuses exact dimensions, clears on reuse and dies with the file. Disable with `configure_pool(0)` to release idle targets.
 
 Atlas layout: tiles are squares of `tile_size` pixels (64 to 512) with a 2-pixel transparent margin on every side. The grid has `ceil(sqrt(count))` columns, so three 512-pixel tiles produce a 1032×1032 texture. Each artboard is drawn centered with contain fit. By default the artboard's own background fill is hidden and its child shapes are kept; pass `background = true` to keep it. Draw the texture with premultiplied-alpha blending.
 
@@ -199,13 +227,21 @@ Each instance is bound to its own default view model instance when the file prov
 | `write_property(index, path, value) -> bool` | Writes the same types. An enum accepts only one of its declared names. `false` on failure. |
 | `fire_property(index, path) -> bool` | Fires a view model trigger. |
 
-Paths use Rive's `/` separator.
+Paths use Rive's `/` separator. `set_bool`, `set_number`, `fire` and `input_value` also take an optional final nested artboard path. `text_run(index, name, path := "")` and `set_text_run(index, name, text, path := "")` access named text runs directly.
+
+`model(index, global_name := "")` returns a handle that keeps the file alive. `RiveModel.create(file, model_name, instance_name := "")` selects a default or named instance. `bind_model(index, model, global_name := "")` requires the same file. Handles provide `read`, `write`, `fire`, `nested(path)` and `replace(path, model_name, instance_name := "")`. Write image/font bytes or a bindable artboard name; read an artboard name or list length. Lists expose `item(path, index)`, `insert(path, index, model_name, instance_name := "")`, `remove(path, index)` and `swap_items(path, a, b)`.
+
+`watch_property(index, path, enabled := true)` watches the actor's local model until reset or rebind. After simulation the plugin snapshots changes, then emits `property_changed(index, path, value)` after reported events. Closing in a listener does not cancel the remaining snapshot. `take_changes(path)` consumes the model handle's change flag; avoid polling a watched path on the same handle.
+
+### Audio
+
+Add [rive_audio.gd](example/addons/rive/rive_audio.gd) to the tree and call `attach(atlas)` before advancing. It uses the Godot mix rate and an 80 ms generator buffer. Set `stream_paused` to pause consumption and `detach()` before closing. For a custom sink use `enable_audio(rate)` (8–96 kHz), then `read_audio(frames)` (1–8192 stereo frames). Use one consumer per session. `play_audio(index, name)` starts a named audio event. These calls do not provide system audio focus or interruption handling.
 
 ### Events
 
 `rive_event(index: int, name: String, properties: Dictionary, delay: float)` reports a Rive event with its number, string, boolean, and color custom properties and its raw delay in seconds.
 
-`advance` copies the pending reports before it advances and emits the signals synchronously after the GPU work is submitted. An event raised during one `advance` therefore arrives on the next one. The host decides what to do with `delay`. The plugin never opens URLs.
+`advance` copies pending reports before simulation and emits synchronously after simulation and any requested draw. An event raised during one `advance` therefore arrives on the next one. The host decides what to do with `delay`. The plugin never opens URLs.
 
 ### Input
 
@@ -239,7 +275,7 @@ func _exit_tree():
 	atlas.close()
 ```
 
-The control draws its tile as a centered square and takes input only inside that square; the area around it passes input through. It handles touch IDs, mouse hover and buttons, dragging, the wheel, pan gestures, and keyboard focus. It cancels unfinished gestures when the app loses focus or pauses and when the control is hidden or leaves the tree. It ignores Godot's emulated input events, so do not feed the same touch to Rive a second time as a mouse pointer.
+The control centers the tile and preserves its aspect ratio. `hit_mode` selects `Hit.OPAQUE` (tile), `Hit.CONTENT` (Rive hit test), or `Hit.IGNORE`. It handles touch IDs, mouse hover and buttons, dragging, the wheel, pan gestures, and keyboard focus. It cancels unfinished gestures when the app loses focus or pauses and when the control is hidden or leaves the tree. It ignores Godot's emulated input events, so do not feed the same touch to Rive a second time as a mouse pointer.
 
 When several controls share one atlas, the host still advances it once per frame. On pause, stop advancing, detach every control and close the atlas. On resume, reopen it and reattach the controls. Save any state you want to restore in the host, since reopening starts fresh.
 
@@ -297,11 +333,9 @@ This is not a promise of compatibility with everything the Rive editor can autho
 
 - The system soft keyboard and IME composition
 - An accessibility tree
-- Replacing list, image, or artboard bindings
-- Loading external assets
-- Dedicated host interfaces for audio or scripting
+- Dedicated host interfaces for scripting
 - More than one artboard and state machine per atlas
-- Responsive layout changes at run time
+- Automatic DPI and camera visibility policies
 
 The rating demo resumed on the OPPO. Native host recreation, iOS suspend and resume, device loss, long-term memory trends, other GPUs, desktop and simulator rendering remain unverified. See [VALIDATION.md](VALIDATION.md).
 
@@ -329,7 +363,7 @@ Two additional sizes were checked offline, outside the four assertions. In the d
 
 ### Android has two C++ runtime providers
 
-Unity's `librive.so` embeds an NDK r27 C++ runtime. The bridge uses NDK 28.2 headers and also links `libc++_shared.so`. Both libraries export all 32 of the bridge's imports from the shared runtime, including allocation, exception and mutex functions. `librive.so` appears first in `DT_NEEDED`, so it may satisfy those imports. Static inspection cannot establish which definitions a running process actually uses.
+Unity's `librive.so` embeds an NDK r27 C++ runtime. The bridge uses NDK 28.2 headers and also links `libc++_shared.so`. Both libraries export all 34 of the bridge's imports from the shared runtime, including allocation, exception and mutex functions. The external loader added string assignment and multiple-inheritance RTTI to the checked set. `librive.so` appears first in `DT_NEEDED`, so it may satisfy those imports. Static inspection cannot establish which definitions a running process actually uses.
 
 [check-link.sh](scripts/check-link.sh) checks that relative order and pins the sorted set of imports shared with the template's libc++. The Unity library itself is pinned by digest. If either check fails, inspect the two symbol tables again before updating the pins. Passing does not establish ABI compatibility.
 
@@ -346,6 +380,7 @@ The top-level licenses of [Godot](https://github.com/godotengine/godot/blob/4.8-
 ### The sample assets are not cleared for redistribution
 
 - `rating.riv` comes from the rive-flutter example linked above.
+- The media probes use `sound.riv`, `component_list_1.riv`, `global_viewmodels_test.riv`, `runtime_nested_inputs.riv` and `out_of_band/` from the pinned Rive Runtime tests.
 - `jellyfish_test.riv`, `click_event.riv`, `light_switch.riv`, `drag_event.riv`, `car_widgets_v01.riv` and `data_viz_demo.riv` come from `tests/unit_tests/assets/` in Rive Runtime.
 
 None of them has a separate redistribution grant, and the right to redistribute the jellyfish artwork and its embedded assets on their own is unconfirmed. They are for local testing only. Replace them with your own assets or obtain permission before any public release, and do not ship this repository's acceptance package or sample assets with a product.

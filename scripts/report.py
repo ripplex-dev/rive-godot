@@ -17,6 +17,8 @@ def expect(line):
     if not lines or lines.pop(0) != line:
         raise SystemExit(f'missing or unexpected record, expected: {line}')
 
+expect('PASS shared')
+expect('PASS media')
 samples = []
 for run in range(1, 51):
     for state in ('15 000', '39 100', '63 001', '91 000'):

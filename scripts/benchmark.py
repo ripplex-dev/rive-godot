@@ -36,3 +36,14 @@ for i, size in enumerate((512, 192, 192, 512, 192)):
     print(i, size, f'{1e6 / statistics.mean(dt):.2f}', dt[284] / 1000, dt[-1] / 1000,
           sum(t > 25000 for t in dt), int(ends[i][3]) / 1000,
           int(rows[0]['interval_us']) / 1000, ends[i][4])
+
+visits = [list(map(int, line.split()[1:])) for line in lines if line.startswith('visit ')]
+loads = [list(map(int, line.split()[1:])) for line in lines if line.startswith('preload ')]
+modes = [0, 1, 2, 2, 1, 0]
+if [v[:2] for v in visits] != [[m, i] for m in modes for i in range(4)] or [v[0] for v in loads] != modes:
+    raise SystemExit('Incomplete handoff sequence')
+print('mode preload_ms open_ms through_post_draw_ms close_ms (median, visits 2-4)')
+for mode, name in enumerate(('release', 'file', 'pool')):
+    warm = [v for v in visits if v[0] == mode and v[1] > 0]
+    print(name, statistics.median(t for m, t in loads if m == mode) / 1000,
+          *(statistics.median(row[i] for row in warm) / 1000 for i in (2, 3, 4)))

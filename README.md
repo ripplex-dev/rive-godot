@@ -1,6 +1,6 @@
 # Rive Atlas for Godot 4.8
 
-Use interactive [Rive](https://rive.app) animations as Godot controls or sprites on Android and iOS. This GDExtension loads a self-contained `.riv` file once and renders up to 16 independent state machines into a single GPU texture.
+Use interactive [Rive](https://rive.app) animations as Godot controls or sprites on Android and iOS. [Share one loaded file](GUIDE.md#share-a-file-across-sessions) across screens and render up to 16 independent state machines per GPU texture. The host controls file lifetime and supplies any external media.
 
 [Integration guide](GUIDE.md#use-it-in-your-own-project) · [API reference](GUIDE.md#api-reference) · [Device tests](VALIDATION.md) · [Benchmarks](PERFORMANCE.md)
 
@@ -42,6 +42,6 @@ See [how to load, animate, and release the atlas](GUIDE.md#display-an-atlas-tile
 
 ## Project status
 
-Experimental [MIT](LICENSE) source preview. The OPPO PGAM10 passed the current device suite. The iPhone 16 passed on the previous native revision; the current Metal build has only been signed and verified. No runtime binaries or Rive artwork are distributed here. The Gradle wrapper has its own [license](android/gradle/wrapper/LICENSE) and [notice](android/gradle/wrapper/NOTICE). Review the [ABI and redistribution limits](GUIDE.md#before-you-ship) before shipping.
+Experimental [MIT](LICENSE) source preview. The OPPO PGAM10 passed the current device suite. The iPhone 16 passed on an older native revision; the current Metal build installed but could not launch while locked. No runtime binaries or Rive artwork are distributed here. The Gradle wrapper has its own [license](android/gradle/wrapper/LICENSE) and [notice](android/gradle/wrapper/NOTICE). Review the [ABI and redistribution limits](GUIDE.md#before-you-ship) before shipping.
 
 Run the [host checks](tests/run.sh) with `bash tests/run.sh` and Godot 4.8 on `PATH` (or set `GODOT` to its executable). CI exercises input and recovery with a stand-in atlas, not the native renderer. Run the [device benchmark](PERFORMANCE.md#repeat-the-five-step-benchmark) separately. When reporting a rendering problem, include the plugin commit, engine version, GPU, OS and renderer. Remove device identifiers and signing details from logs.

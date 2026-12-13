@@ -10,7 +10,7 @@ if [[ $providers != $'[librive.so]\n[libc++_shared.so]' ]]; then
 fi
 digest=$(comm -12 <("$bin/llvm-nm" -D -u -j "$1" | sort -u) \
                   <("$bin/llvm-nm" -D --defined-only -j "$2" | sort -u) | shasum -a 256)
-if [[ ${digest%% *} != 302d9f9a79edb4ed1f0c79cdf3d09fe8fb653cadb2dacacbc3d4ac7c19edec85 ]]; then
-  echo 'C++ imports changed. Recheck the 32 symbols also exported by the pinned librive.so.' >&2
+if [[ ${digest%% *} != 31912c26c11547651ce216b19e6e22d8115af8805222ea34d00b8fdddc3b26fd ]]; then
+  echo 'C++ imports changed. Recheck the 34 symbols also exported by the pinned librive.so.' >&2
   exit 1
 fi

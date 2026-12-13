@@ -135,6 +135,40 @@ func _ready():
 			log_line("FAIL release")
 			return
 		await get_tree().process_frame
+	if not await handoff(mat):
+		log_line("FAIL handoff")
+		return
 	log_line("PASS")
 	report.close()
 	report = null
+
+# Same bytes and scene, alternating owner lifetimes. Include the preload cost.
+func handoff(mat: CanvasItemMaterial) -> bool:
+	var bytes := FileAccess.get_file_as_bytes("res://data_viz_demo.riv")
+	var sprite := Sprite2D.new()
+	sprite.material = mat
+	sprite.position = Vector2(600,320)
+	add_child(sprite)
+	var a := RiveAtlas.new()
+	for mode in [0,1,2,2,1,0]:
+		var start := Time.get_ticks_usec()
+		var file := RiveFile.acquire(bytes,"panel") if mode else null
+		if mode and (not file or not file.configure_pool(1 if mode == 2 else 0)): return false
+		log_line("preload %d %d" % [mode,Time.get_ticks_usec()-start])
+		for visit in 4:
+			var before := RiveFile.import_count()
+			start = Time.get_ticks_usec()
+			sprite.texture = a.open_file(RiveFile.acquire(bytes,"panel"),1)
+			var opened := Time.get_ticks_usec()
+			if not sprite.texture or not a.advance(0): return false
+			await RenderingServer.frame_post_draw
+			var drawn := Time.get_ticks_usec()
+			sprite.texture = null
+			a.close()
+			if RiveFile.import_count()-before != int(mode == 0): return false
+			log_line("visit %d %d %d %d %d" % [mode,visit,opened-start,drawn-start,Time.get_ticks_usec()-drawn])
+			await get_tree().process_frame
+		file = null
+		if RiveAtlas.live_counts() != Vector2i.ZERO: return false
+	sprite.free()
+	return true

@@ -16,7 +16,7 @@ out=build/atlas-v2/addons/rive
 if [[ $G == build/ios-sim ]]; then out=$G/addons/rive; fi
 if [[ ${RIVE_DIAGNOSTICS:-0} == 1 ]]; then out=$G/sample; fi
 mkdir -p "$G" "$TMPDIR" "$out"
-cp example/addons/rive/{rive.gdextension,rive_control.gd} "$out/"
+cp example/addons/rive/{rive.gdextension,*.gd} "$out/"
 cpp=e83fd0904c13356ed1d4c3d09f8bb9132bdc6b77
 runtime=d3a30b84d72cb40da768504f835a9514f287bc18
 test "$(git -C deps/runtime rev-parse HEAD)" = "$runtime"

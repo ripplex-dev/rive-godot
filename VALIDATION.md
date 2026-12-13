@@ -17,6 +17,7 @@ Each run is identified by its process ID and by an evidence directory under the 
 
 | Revision | Android (OPPO) | iOS (iPhone 16) |
 |---|---|---|
+| **583ffe4f** | Shared file, scheduling, layout and media probes plus 50 rounds each with and without Vulkan validation. | Signed, verified and installed. Launch denied while locked. |
 | **2dd1a529** | 50 rounds each with and without Vulkan validation, including the long-press regression. | Signed and verified only. Device locked. |
 | **a9be911a** | Vulkan v2 passed 50 rounds each with and without validation, including concurrent uploads. | 50 rounds each with and without Metal API Validation, including synthetic concurrent input. |
 | 4e84ec3c | APK built and signature verified. OPPO disconnected. | Signed sample installed. Device locked before launch. |
@@ -24,6 +25,24 @@ Each run is identified by its process ID and by an evidence directory under the 
 | 693956e7 | 50 rounds pass with and without validation layers. Gesture cancellation verified. Rating taps verified. | 50 rounds pass in three launches. Rating verified with synthetic touches only. |
 | 452f8058 | Interactive API probes and 50 rounds pass with and without validation layers. Rating verified with `adb` taps. | Built and signature-checked only. The phone was locked. |
 | 5bb45bc8 | Boolean-only version on the official template. 50 rounds pass in four launches. | 50 rounds pass in three launches. |
+
+## 583ffe4f: shared files, scheduling, targets and media
+
+Stage `6b669fcf`, OPPO PGAM10. Both runs passed the report, pixel and memory gates. All six output PNGs matched byte for byte across the two runs. Every round ended at zero live sessions and contexts. The Vulkan log confirms the Khronos layer loaded and contains no VUID or validation error. Both logs include the known missing `project.binary` fallback to `project.godot`.
+
+| Local evidence | PID | Native heap KiB, round 5 to 50 | Graphics KiB, round 5 to 50 |
+|---|---:|---:|---:|
+| `build/parity/v1` (validation) | 9045 | 214424 → 214164 | 15308 → 15308 |
+| `build/parity/plain` | 11719 | 149032 → 148060 | 15312 → 15312 |
+
+The probes run once before the loop. The loop stresses the original private import path. The [separate handoff benchmark](PERFORMANCE.md#holding-the-file-removed-repeat-imports-on-oppo) exercises repeated retained visits.
+
+- P0: a failed import followed by retry, overlapping owners with two alternating targets and independent inputs, survivor after close, disjoint owners and version separation.
+- P1: 90 hidden ticks with no draw, one draw on reappearance, ten idle ticks without a draw and one forced draw. Host tests also exercise registry mutation during dispatch.
+- P2: a fixed one-slot pool, denied overflow, matching RID reuse, invalid repack, growth and shrink, updated control regions, preserved input and eight fit modes. This does not provide pixel goldens for every layout or pooled clear.
+- P3: missing and supplied external PNGs, nested boolean input, global color binding, list insertion, edit, swap, removal and unsubscribe, nonzero stereo samples from `sound.riv` and a low-volume Godot generator smoke test. No speaker listening test, external font/audio fixture, binding image/font/artboard swap, direct text-run or nested model replacement verification yet.
+
+All three APKs passed signature and 16 KiB alignment checks. Both iOS libraries linked (device and simulator); the device app passed deep signature verification. The phone required its passcode. There is no Metal execution result for this revision.
 
 ## What the acceptance sample checks
 

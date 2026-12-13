@@ -8,6 +8,8 @@ const KEYS := {KEY_ESCAPE:256, KEY_ENTER:257, KEY_TAB:258, KEY_BACKSPACE:259,
 	KEY_KP_PERIOD:330, KEY_KP_DIVIDE:331, KEY_KP_MULTIPLY:332, KEY_KP_SUBTRACT:333,
 	KEY_KP_ADD:334, KEY_KP_ENTER:335, KEY_MENU:348}
 const WHEEL := [Vector2.DOWN, Vector2.UP, Vector2.RIGHT, Vector2.LEFT]
+enum Hit { OPAQUE, CONTENT, IGNORE }
+var hit_mode := Hit.OPAQUE
 
 var _atlas: RiveAtlas
 var _texture: Texture2DRD
@@ -32,13 +34,24 @@ func attach(atlas: RiveAtlas, texture: Texture2DRD, index := 0) -> bool:
 	if not _source.has_area():
 		return false
 	_atlas = atlas
+	_atlas.repacked.connect(_repacked)
 	_texture = texture
 	_index = index
 	queue_redraw()
 	return true
 
+func _repacked(texture: Texture2DRD):
+	_cancel()
+	_source = _atlas.region(_index)
+	if not _source.has_area():
+		detach()
+		return
+	_texture = texture
+	queue_redraw()
+
 func detach():
 	_cancel()
+	if _atlas: _atlas.repacked.disconnect(_repacked)
 	_atlas = null
 	_texture = null
 	queue_redraw()
@@ -70,12 +83,14 @@ func _mouse_exit():
 		_atlas.pointer(_index, "exit", _mouse)
 
 func _rect() -> Rect2:
-	var side := minf(size.x, size.y)
-	var extent := Vector2(side, side)
+	if not _source.has_area(): return Rect2()
+	var extent := _source.size * minf(size.x / _source.size.x, size.y / _source.size.y)
 	return Rect2((size - extent) * 0.5, extent)
 
 func _has_point(point: Vector2) -> bool:
-	return _texture != null and _texture.get_width() > 0 and _rect().has_point(point)
+	var rect := _rect()
+	if hit_mode == Hit.IGNORE or not _texture or _texture.get_width() <= 0 or not rect.has_point(point): return false
+	return hit_mode == Hit.OPAQUE or _atlas.hit_test(_index, (point - rect.position) * _source.size / rect.size)
 
 func _draw():
 	if _texture and _texture.get_width() > 0:

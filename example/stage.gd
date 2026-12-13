@@ -26,6 +26,94 @@ func test_cleanup(bytes: PackedByteArray) -> bool:
 	probe = null
 	return RiveAtlas.live_counts() == Vector2i.ZERO and not RenderingServer.get_rendering_device().texture_is_valid(rid)
 
+func test_shared(bytes: PackedByteArray) -> bool:
+	var before := RiveFile.import_count()
+	if RiveFile.acquire(PackedByteArray([1,2,3,4]), "school:v1"): return false
+	var file := RiveFile.acquire(bytes, "school:v1")
+	var a := RiveAtlas.new()
+	var b := RiveAtlas.new()
+	if not file or a.open_file(file, 1, "missing"): return false
+	if not a.open_file(file, 1) or not a.advance(0): return false
+	file = null
+	if not b.open_file(RiveFile.acquire(bytes, "school:v1"), 2, "", "", false, 192): return false
+	if RiveAtlas.live_counts() != Vector2i(2,1) or RiveFile.import_count() != before+1: return false
+	if not a.set_bool(0, "BodyisHover", true) or b.input_value(0, "BodyisHover") != false: return false
+	for i in 8:
+		if not b.advance(0.016) or not a.advance(0.016): return false
+	a.close()
+	if not b.advance(0.016) or not b.set_bool(1, "BodyisHover", true): return false
+	b.close()
+	if RiveAtlas.live_counts() != Vector2i.ZERO: return false
+	file = RiveFile.acquire(bytes, "school:v1")
+	var other := RiveFile.acquire(bytes, "school:v2")
+	var sizes := PackedVector2Array([Vector2(180,100)])
+	if not file.configure_pool(1,true): return false
+	var first := a.open_tiles(file, sizes)
+	if not first or first.get_size() != sizes[0] or b.open_tiles(file, sizes) or not a.advance(0): return false
+	var rid := first.texture_rd_rid
+	a.close()
+	if first.get_width() != 0 or file.pool_counts() != Vector2i(0,1): return false
+	var reused := b.open_tiles(file, sizes)
+	if not reused or reused.texture_rd_rid != rid or not b.advance(0): return false
+	if not b.set_bool(0, "BodyisHover", true) or b.repack(PackedVector2Array([Vector2.ZERO])): return false
+	var tile := preload("res://addons/rive/rive_control.gd").new()
+	if not tile.attach(b, reused): return false
+	sizes.append(Vector2(100,180))
+	var grown := b.repack(sizes)
+	if not grown or reused.get_width() != 0 or tile._texture != grown or tile._source != Rect2(106,2,180,100): return false
+	if not b.input_value(0, "BodyisHover") or b.region(0).intersects(b.region(1)): return false
+	for fit in 8:
+		if not b.set_layout(1,fit,Vector2(1,-1),2) or not b.advance(0.016): return false
+	if b.set_layout(1,8) or not b.repack(sizes.slice(0,1)) or b.region(1).has_area(): return false
+	tile.free()
+	b.close()
+	if not file.configure_pool(0) or file.pool_counts() != Vector2i.ZERO: return false
+	return file != other and RiveFile.import_count() == before+3
+
+func test_media() -> bool:
+	var bytes := FileAccess.get_file_as_bytes("res://walle.riv")
+	if RiveFile.acquire(bytes): return false
+	var assets := {317: FileAccess.get_file_as_bytes("res://eve-317.png"), 370: FileAccess.get_file_as_bytes("res://walle-370.png")}
+	if not RiveFile.acquire(bytes, "", assets): return false
+	print("Media external")
+	var a := RiveAtlas.new()
+	if not a.open(FileAccess.get_file_as_bytes("res://runtime_nested_inputs.riv"), 1, "MainArtboard"): return false
+	if not a.set_bool(0, "CircleOuterState", true, "CircleOuter") or a.input_value(0, "CircleOuterState", "CircleOuter") != true: return false
+	a.close()
+	print("Media nested")
+	var file := RiveFile.acquire(FileAccess.get_file_as_bytes("res://global_viewmodels_test.riv"))
+	var colors := RiveModel.create(file, "GlobalColors")
+	if not a.open_file(file, 1) or not colors or not colors.write("c1", Color.RED): return false
+	if not a.bind_model(0, colors, "GlobalColors") or a.model(0, "GlobalColors").read("c1") != Color.RED or not a.advance(0): return false
+	a.close()
+	print("Media globals")
+	file = RiveFile.acquire(FileAccess.get_file_as_bytes("res://component_list_1.riv"))
+	if not a.open_file(file, 1, "Main") or RiveModel.create(file, "MainVM", "missing"): return false
+	var model := RiveModel.create(file, "MainVM")
+	if not model or not a.bind_model(0, model) or model.read("Buttons") != 8: return false
+	var changes := []
+	a.property_changed.connect(func(i, path, value): changes.append([i,path,value]))
+	if not a.watch_property(0, "Buttons") or not model.insert("Buttons", 0, "ItemVM"): return false
+	if not model.item("Buttons", 0).write("Label", "new") or not a.advance(0): return false
+	print("Media list ", changes)
+	if changes != [[0,"Buttons",9]] or not a.watch_property(0, "Buttons", false): return false
+	if not model.swap_items("Buttons",0,1) or model.item("Buttons",1).read("Label") != "new": return false
+	if not model.remove("Buttons",1) or not a.advance(0) or changes.size() != 1: return false
+	a.close()
+	if not a.open(FileAccess.get_file_as_bytes("res://sound.riv"), 1): return false
+	var player := preload("res://addons/rive/rive_audio.gd").new()
+	add_child(player)
+	player.volume_db = -80
+	if not player.attach(a) or not a.play_audio(0,"Event"): return false
+	var audible := false
+	for sample in a.read_audio(8192):
+		if sample.length_squared() > 0.000001: audible = true
+	player._process(0)
+	if not player.playing: return false
+	a.close()
+	player.free()
+	return audible
+
 func test_cancel() -> bool:
 	# rating.riv commits on down. This fixture requires a completed click.
 	var ui := RiveAtlas.new()
@@ -132,6 +220,25 @@ func test_ui() -> bool:
 	if not ui.set_bool(0, "On", false) or not ui.set_bool(1, "On", false): return false
 	if not ui.reset_actor(1) or ui.reset_actor(2) or not ui.advance(0): return false
 	if ui.input_value(0, "On") != false or ui.input_value(1, "On") != true: return false
+	var scheduler := preload("res://addons/rive/rive_orchestrator.gd").new()
+	var view := Node2D.new()
+	add_child(view)
+	view.hide()
+	scheduler.track(ui, [view, view])
+	var count := ui.draw_count()
+	for i in 90: scheduler._process(0.016)
+	if ui.draw_count() != count: return false
+	view.show()
+	scheduler._process(0.016)
+	if ui.draw_count() != count+1: return false
+	for i in 10: scheduler._process(0.016)
+	if ui.draw_count() != count+1: return false
+	ui.set_always_draw(true)
+	scheduler._process(0.016)
+	if ui.draw_count() != count+2: return false
+	scheduler.untrack(ui)
+	scheduler.free()
+	view.free()
 	ui.close()
 	print("UI reset isolated")
 	if not ui.open(FileAccess.get_file_as_bytes("res://drag_event.riv"), 2) or not ui.advance(0.1): return false
@@ -165,6 +272,14 @@ func _ready():
 		record("FAIL UI")
 		return
 	var bytes := FileAccess.get_file_as_bytes("res://jellyfish_test.riv")
+	if not test_shared(bytes) or RiveAtlas.live_counts() != Vector2i.ZERO:
+		record("FAIL shared")
+		return
+	record("PASS shared")
+	if not test_media() or RiveAtlas.live_counts() != Vector2i.ZERO:
+		record("FAIL media")
+		return
+	record("PASS media")
 	for run in range(1, RUNS + 1):
 		var sample := run == 5 or run == RUNS
 		if not test_cleanup(bytes):
